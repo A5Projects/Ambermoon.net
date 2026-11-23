@@ -1,6 +1,6 @@
 # Experimental 3D Renderer & Pacing Changes
 
-Ambermoon Experimental v1.2.0-preview.2 includes renderer milestones **P0**, **P1**, **P2**, and **P3**, developed from Immersive Edition v1.2.0 at `5c3cbd00`. [Experimental branch](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) · [Windows preview](https://github.com/A5Projects/Ambermoon.net/releases/tag/experimental-v1.2.0-preview.2).
+Ambermoon Experimental v1.2.0-preview.2+ includes renderer milestones **P0**, **P1**, **P2**, **P3**, and **P4**, developed from Immersive Edition v1.2.0 at `5c3cbd00`. [Experimental branch](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) · [Windows preview](https://github.com/A5Projects/Ambermoon.net/releases/tag/experimental-v1.2.0-preview.2).
 
 - **Target platform:** Windows desktop (`win-x64`, self-contained .NET 9 / Silk.NET OpenGL).
 - **Compatibility:** Savegame format, 2D maps, UI/HUD, dialogs, inventory, combat, graphic filters (`Smooth` / `Blur` / `CRT`), screen effects (`Sepia` / `Grayscale`), and Original/Advanced balance remain fully compatible with Immersive Edition v1.2.0.
@@ -22,7 +22,7 @@ Ambermoon Experimental v1.2.0-preview.2 includes renderer milestones **P0**, **P
 - **F11 exclusive fullscreen keeps custom/overclocked refresh rates:** Switching window modes with `F11` (`Normal` → `Fullscreen` → `Borderless`) previously caused exclusive fullscreen to fall back to a lower base refresh rate (e.g. `75 Hz` instead of an overclocked `84 Hz` desktop mode). Exclusive fullscreen now preserves the monitor's active refresh rate.
 - **Clean mountain skyline in outdoor fog:** Outdoor haze still softens the 3D streets, buildings, and distant objects using sky-derived colours, while leaving the distant mountain backdrop untouched (fixing the solid orange/coloured band that previously appeared over the skyline).
 
-### 2. New Experimental 3D renderer, texture filtering & atmospheric lighting (P1–P3)
+### 2. New Experimental 3D renderer, texture filtering, atmospheric lighting & P4 scale/performance (P1–P4)
 
 Instead of rendering 3D worlds directly from 8-bit palette-index atlases with manual multi-tap shader workarounds, the **Experimental** 3D renderer converts active 3D textures into true colour (RGBA) GPU texture arrays with hardware mipmaps and **16× anisotropic filtering** across floors, ceilings, walls, and 3D objects/NPCs, followed by an HDR atmospheric lighting and colour pass.
 
@@ -39,11 +39,12 @@ Three live settings appear on **Options Page 5** (all take effect immediately wi
    - **`Atmospheric` / `Atmosphärisch`** *(default)* — enables environment-aware hemisphere & directional sunlight, smooth radial player torch/lantern glow, dynamic flickering point lights from real candles/torches/candelabra/magic/lava, subtle floor/ceiling/corner contact AO and object shadows, warm-highlight/cool-shadow split-toning, height-aware exponential haze, soft highlight roll-off, and subtle ordered dithering.
    - **`Original`** — keeps P2's flat original palette shading and linear classic fog inside the Experimental pipeline for instant comparison.
 
-**What improved visually in P2 & P3:**
+**What improved visually and in performance in P2–P4:**
 - **Zero distant floor & wall shimmer** across all three texture modes, replacing the old 8-tap manual floor/wall filters in the Experimental pass.
 - **Cleaner nearby walls in motion** with `Edge-directed` as the default.
 - **Zero dark fringes or sky-colour bleed** around keyed openings (Illien hedges, barred windows, arches, trees, and NPC/monster billboards), and distant hedges/foliage keep their visual density instead of thinning out.
 - **Grounded, mood-lit spaces (P3):** Wall-to-floor seams, ceiling seams, concave 90° corners, columns, and NPCs rest naturally on subtle ambient-occlusion shadows; dusk streets and night towns balance cool twilight/moonlight against warm lantern glow; palace halls and crypts catch real warm pools from animated candelabra, sconces, and sparks; dark dungeons preserve true pitch-black `Light = 0` darkness and close cleanly down distant corridors, while outdoor sky, stars, and distant mountain horizons remain untouched.
+- **High-resolution scale & smooth animated scenes (P4):** Static wall/floor/ceiling meshes are partitioned into `8×8`-block spatial chunks with dirty-only per-chunk rebuilds, off-screen chunks and billboards are culled against the active 3D view frustum with zero pop-in, and billboards render via GPU instancing so animation ticks never rebuild monolithic quad VBO/EBOs (cutting sustained animation-tick frame time by `49%–64%` on heavy animated maps at `3840×1600`).
 - **All classic visual effects still work:** day/dusk/night palette transitions, Light spell darkness falloff, scene fades, outdoor/dungeon fog, `Smooth`/`Blur`/`CRT` filters, and `Sepia`/`Grayscale` effects.
 
 ### 3. Command-line overrides (per-run, never written to `ambermoon.cfg`)
@@ -58,6 +59,10 @@ Three live settings appear on **Options Page 5** (all take effect immediately wi
 | `--timeline-3d` | `on`, `off` | Override fixed-rate 3D movement timeline |
 | `--move-rate` | `20`–`240` | Override logical 3D movement rate (steps/s) |
 | `--frame-stats` | *(flag)* | Write `frame-stats.log` with pacing and mode telemetry on exit |
+
+**Optional Experimental P4 diagnostic environment variables:**
+- `AMBERMOON_EXP3D_FRUSTUM_CULLING=0` (or `false`) — bypasses per-chunk and per-billboard view-frustum culling for A/B invariance testing (default: enabled).
+- `AMBERMOON_EXP3D_STATS_INTERVAL=<N>` — logs a compact `[EXP3D_P4]` chunk/billboard/draw/upload/rebuild telemetry line to stdout every `N` rendered Experimental 3D frames (default: disabled).
 
 ---
 
@@ -149,6 +154,30 @@ Goal: replace flat Classic brightness/fog inside the Experimental pass with HDR 
 - **Per-environment shading & dungeon darkness (`ExperimentalLighting.cs`, `Experimental3DShaders.cs`):**
   - Combines hemisphere sky/ground ambient, directional sun/moon key, smooth radial player lantern/torch falloff (`Camera3D.RenderX/Y/Z` inverted to world space; billboard world position via `cameraWorldPos + localPos.xyz * mat3(mvMat)`), up to 16 coloured point lights, warm-highlight/cool-shadow split-toning, height-attenuated exponential outdoor haze, and a dedicated steep dungeon fog curve (`fogExpScale`) fed only by remote point-light glow (never `playerLight`) so dark dungeons seal cleanly to black at `dist >= fogDist`.
 
+### Milestone P4 (`experimental-p4`) — Spatial Chunk Batching, View-Frustum Culling & GPU Instanced Billboards
+
+Goal: scale the Experimental 3D renderer cleanly to `3840×1600` and maximum view distance well inside both `84 Hz` (`11.9 ms`) and `2×` (`168 fps` / `5.95 ms`) frame budgets, eliminating monolithic billboard VBO/EBO rebuilds on animation ticks while keeping bit-exact visual parity with P3 and zero pop-in.
+
+- **View-frustum extraction & conservative AABB culling (`Ambermoon.Renderer.OpenGL/Experimental/Frustum3D.cs`):**
+  - Extracts the 6 inward-pointing normalized clip planes via Gribb-Hartmann from Ambermoon's row-major `Projection * ModelView` matrices (`Matrix4.ToArray()` uploaded with `transpose: true`), computed on the stack in `double` precision with zero heap allocations.
+  - Handles Ambermoon's shifted-eye perspective matrix (`row3 = [0, 0, -1, near]`) exactly because OpenGL clip bounds `-w <= x, y, z <= w` remain linear in the rows of `P * MV`.
+  - Uses positive-vertex (p-vertex) AABB testing with a conservative world-space safety margin (`DefaultMargin = 0.02f` blocks) and degenerate-plane protection (`AlwaysPassPlane`), plus `Frustum3D.AllVisible` bypass support for live A/B culling invariance checks.
+- **Spatial chunk batching for floor/ceiling and walls (`Ambermoon.Renderer.OpenGL/Experimental/ChunkedSurfaceBatch.cs`):**
+  - Replaces monolithic `SurfaceMeshBatch` for both `FloorCeilingBatch` and `WallBatch`, grouping surfaces into `8×8`-block world-space chunks (`DefaultChunkSize = 8.0f`), each owning its own VAO/VBO/EBO, tight vertex-derived `SceneBounds3D`, and `BatchDrawRange` list.
+  - Dirty-only per-chunk rebuilds: adding, removing, or modifying a wall/door rebuilds only the affected chunk(s) instead of the whole map; emptied chunks immediately release their GL buffers.
+  - Maintains a batch-wide incremental `wallEndpointMap` across chunk seams so baked 90° concave inner-corner vertex AO remains bit-identical to P3 even at chunk boundaries, propagating dirtiness to shared-endpoint neighbor chunks on wall add/remove/move.
+  - Frustum-culls chunks per frame and groups visible chunk draw ranges by `TextureArrayBucket` using pre-allocated scratch buffers so each texture array binds and updates `layerTexSize` once per frame while touching all live chunk layers to prevent LRU eviction while turning.
+- **GPU-instanced billboard rendering & deterministic sorting (`Ambermoon.Renderer.OpenGL/Experimental/InstancedBillboardBatch.cs`, `Experimental3DShaders.cs`):**
+  - Replaces monolithic `BillboardMeshBatch` with a static 4-vertex unit quad VBO (`(-0.5, 0) .. (+0.5, 1)`, location `0`, divisor `0`) and 6-index `ushort` EBO (`[0, 1, 2, 3, 0, 2]`) created once at construction and never rebuilt.
+  - Packs each visible billboard into a compact 40-byte `BillboardInstance` (`instCenter`, `instSize`, `instUvScale`, `instTexLayer`, `instExtrude`, `instOrientation` at locations `1..6`, divisor `1`); `ExperimentalBillboardShader` reproduces P3's upright and floor-billboard expansion, UVs, world position, depth, and fragment lighting bit-for-bit.
+  - Incremental per-slot dirty resolution (`Add`, `Remove`, `Update`) ensures 8 Hz animation ticks update only changed slots (`+0` full rebuilds, `+0` static chunk rebuilds) while keeping 1:1 parallel `ActiveSurfaces`/`ActiveKeys` and tight `Bounds` synchronized for `SceneLightingEngine`.
+  - Conservative per-billboard world-space AABB frustum culling encloses full camera-facing Y-rotation and `Extrude` (`rXZ = 0.5*|w| + |extrude|`, Y padded by `|extrude|`) so upright and floor billboards never pop or clip at viewport edges.
+  - Groups visible instances by deterministic `TextureArrayBucket` order, sorts front-to-back per bucket by `(distSq asc, extrude desc, slotIndex asc)` with zero steady-state heap allocations, skips re-cull/re-upload completely on stationary frames (`InstanceUploads += 0`), uses buffer-orphaned `GL_STREAM_DRAW` uploads (`glBufferData(null)` + `glBufferSubData`), and issues `glDrawElementsInstancedBaseInstance` on OpenGL 4.2+ with an automatic OpenGL 3.3+ offset `glDrawElementsInstanced` fallback.
+- **Integration, lighting sync & telemetry hooks (`Scene3DBuilder.cs`, `Experimental3DRenderer.cs`, `ExperimentalLighting.cs`):**
+  - `Scene3DBuilder` routes `OnSurfaceUpdated` to incremental `.Update(surface)` on `ChunkedSurfaceBatch` / `InstancedBillboardBatch` while preserving backward-compatible `*QuadCount` and `*Rebuilds` properties.
+  - `SceneLightingEngine` tracks `ChunkedSurfaceBatch.ContentVersion` and `InstancedBillboardBatch.ContentVersion` so static wall AO, dynamic billboard blob shadows, and latched chandelier/torch emitters stay synchronized with zero unnecessary rebuilds.
+  - `Experimental3DRenderer` extracts `Frustum3D` once per frame and exposes `FrustumCullingEnabled` (`AMBERMOON_EXP3D_FRUSTUM_CULLING=0/false` override + runtime toggle), `LastFrameStats` (`Experimental3DFrameStats`), and optional periodic logging via `AMBERMOON_EXP3D_STATS_INTERVAL=<N>`.
+
 ### Key File Map (Delta vs `main` `5c3cbd00`)
 
 | Area | New / Modified Files |
@@ -156,19 +185,34 @@ Goal: replace flat Classic brightness/fog inside the Experimental pass with HDR 
 | **Frame pacing & display** | `Ambermoon.net/FramePacer.cs` *(new)*, `Ambermoon.net/FrameStats.cs` *(new)*, `Ambermoon.net/GameWindow.cs`, `Ambermoon.net/CommandLineOptions.cs` |
 | **3D movement timeline** | `Ambermoon.Core/Game/Movement.cs`, `Input.cs`, `Ambermoon.Core/Render/MovementClock.cs`, `ICamera3D.cs`, `Player3D.cs`, `Ambermoon.Renderer.OpenGL/Camera3D.cs` |
 | **Outdoor fog & environment** | `Ambermoon.Core/Render/RenderMap3D.cs`, `docs/outdoor-fog.md` |
-| **Experimental 3D renderer & P3 lighting** | `Ambermoon.Renderer.OpenGL/Experimental/IScene3DObserver.cs` *(new)*, `Scene3DBuilder.cs` *(new)*, `Experimental3DRenderer.cs` *(new)*, `Experimental3DShaders.cs` *(new)*, `ExperimentalTextureCache.cs` *(new)*, `EdgeDirectedUpscaler.cs` *(new)*, `ExperimentalLighting.cs` *(new)* |
+| **Experimental 3D renderer, P3 lighting & P4 scale** | `Ambermoon.Renderer.OpenGL/Experimental/IScene3DObserver.cs` *(new)*, `Scene3DBuilder.cs` *(new)*, `Experimental3DRenderer.cs` *(new)*, `Experimental3DShaders.cs` *(new)*, `ExperimentalTextureCache.cs` *(new)*, `EdgeDirectedUpscaler.cs` *(new)*, `ExperimentalLighting.cs` *(new)*, `Frustum3D.cs` *(new)*, `ChunkedSurfaceBatch.cs` *(new)*, `InstancedBillboardBatch.cs` *(new)* |
 | **Renderer hooks & HDR FBO** | `Ambermoon.Renderer.OpenGL/RenderView.cs`, `Surface3D.cs`, `RenderLayer.cs`, `Texture.cs`, `FrameBuffer.cs`, `ShaderProgram.cs` |
 | **Config & Options UI** | `Ambermoon.Core/Render/IRenderView.cs`, `ICoreConfiguration.cs`, `Game/Settings.cs`, `GameCore.cs`, `UI/Layout.cs`, `Ambermoon.net/Configuration.cs`, `ModConfiguration.cs`, `AmbermoonAndroid/Configuration.cs`, `Configuration.md` |
 
-### Verified Metrics Summary (P0–P3)
+### Verified Metrics Summary (P0–P4)
 
 - **P0:** `44/44` checks passed; `84.0 fps` exclusive fullscreen (`wglSwapInterval = 1`), `168 fps` (`2x`) & `240 fps` caps verified, `updates/render = 1.00`, timeline walking distance consistent across refresh rates.
 - **P1:** `28/28` checks passed; `0 / 655,360` differing pixels in FBO-to-FBO parity across Newlake, Illien, dungeon, and Baron's palace; `0` Experimental GL errors; `+0` static mesh rebuilds.
 - **P2:** `23/23` checks passed; `16.0×` anisotropy active; `+0` static bakes/rebuilds and `+0` bakes switching `SharpBilinear → Crisp`; `0` black-fringe and `0` sky-bleed pixels on Illien keyed hedges (`52.46%–52.48%` coverage vs `52.48%` Classic); Newlake walking far-floor temporal shimmer reduced from `22.29` (Classic raw) and `15.15` (Classic smooth 8-tap) to `13.32` (`EdgeDirected`), `13.33` (`SharpBilinear`), and `14.08` (`Crisp`); near-wall gradient roughness lowered from `7.64` (Classic smooth) / `7.75` (Crisp) to `7.33` (`EdgeDirected`); `84.00 fps` across F11 fullscreen/borderless/normal modes with `0` Experimental GL errors.
 - **P3:** `24/24` checks passed (`0` Experimental GL errors); `OptionCount = 31` fits within 31 chars across all 5 languages; Page 4 `Unlimited` verified uncapped live (`2523.4 fps` in test suite, `2229.2 fps` in standalone Classic CLI run, `wglSwapInterval = 0`, `pacer = uncapped`); `Light = 0` dungeon preserves exact `#000000` (`max3dChannelRgb = 0`); static frames perform `+0` bakes, `+0` mesh rebuilds, and `+0` AO rebuilds; genuine billboard light extraction confirmed in Baron's Palace (`52`, `16` active), Alte Krypta (`123`, `16` active), and Lit Crypt (`12`, `8` active) with `0` false lights in Alte Höhle cave (`260`); F11 exclusive fullscreen sustained at `84.00 fps` (`3840×1600`).
+- **P4 (`3840×1600`, `2562×1601` 3D target, max view distance, RTX 5090):** `72/72` checks passed (`0` Experimental GL errors; clean Release build `0` errors / `0` new warnings).
+  - **Frustum culling invariance (`120` poses across 5 maps × 10 yaws + 2 levitation heights × Original/Atmospheric):** `60/60` Original poses bit-exact (`0` differing pixels, `maxDiff = 0`) and `60/60` Atmospheric poses `0` clipped/missing pixels (`diffPx(>2) = 0`, `maxDiff <= 1` LSB flicker) while culling up to `19/21` chunks and `380/380` billboards.
+  - **Visual parity vs P3 (`24/24`):** Classic (`8/8`) & Experimental Original (`8/8`) bit-exact (`meanDiff = 0.0000, maxDiff = 0`); Experimental Atmospheric (`8/8`) `meanDiff <= 0.0347, maxDiff <= 1, px>2 = 0`; `Light = 0` cave `#000000` (`max3dChannelRgb = 0`); Baron's Palace chandeliers steady `[16..16]` across 30 animation ticks.
+  - **Frame-time & rebuild budget:** All 8 scenes cleanly inside both `84 Hz` (`11.9 ms`) and `168 fps` (`5.95 ms`) budgets (`Anim180` avg `0.25–0.87 ms`, p99 `1.58–5.77 ms`; `360° Sweep` avg `0.25–0.48 ms`, p99 `0.95–4.33 ms`). Static frames perform `0` FC / `0` Wall / `0` BB rebuilds / `0` BB instance uploads / `0` AO rebuilds; animated scenes perform `0` static chunk rebuilds and `0` full billboard rebuilds (replacing P3's `22`/`60` monolithic billboard VBO/EBO rebuilds with lightweight GPU instance uploads, cutting sustained `Tick60` time by `49%–64%` on the heaviest animated maps):
+
+  | Scene (Map) | Draws (P3→P4) | Chunks Vis/Tot (Cull) [Static / Sweep] | Billboards Vis/Tot (Cull) [Static / Sweep] | Anim180 Avg/p50/p95/p99 ms (P3 → P4) | Tick60 Sust ms (P3 → P4) | Anim Rebuilds FC/W/BB (P3 → P4) |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `newlake-day` (263) | 29 → 37 | 13/17 (4) / 8/17 (9) | 126/210 (84) / 53/210 (157) | 0.49/0.21/0.72/17.78 → **0.87/0.24/4.38/5.77** | 0.227 → 0.706 | 0/0/0 → **0/0/0** (up=0) |
+  | `newlake-maxview` (263, no fog) | 29 → 37 | 13/17 (4) / 8/17 (9) | 126/210 (84) / 53/210 (157) | 0.65/0.19/2.86/5.21 → **0.67/0.20/3.24/5.07** | 0.628 → 0.658 | 0/0/0 → **0/0/0** (up=0) |
+  | `illien-hedges` (416, 657w) | 19 → 30 | 15/21 (6) / 8/21 (13) | 61/134 (73) / 31/134 (103) | 0.34/0.18/1.25/4.11 → **0.26/0.19/0.26/2.99** | 0.784 → 0.850 | 0/0/0 → **0/0/0** (up=0) |
+  | `barons-palace` (427, 16L) | 16 → 24 | 11/13 (2) / 6/13 (7) | 79/112 (33) / 23/112 (89) | 0.37/0.18/1.97/4.52 → **0.49/0.18/2.46/5.72** | 0.816 → **0.793** | 0/0/22 → **0/0/0** (up=22) |
+  | `cave-torch` (259, L=1) | 28 → 29 | 9/10 (1) / 5/10 (5) | 48/82 (34) / 21/82 (61) | 0.33/0.19/1.34/3.58 → **0.32/0.19/0.45/4.68** | 0.520 → 0.694 | 0/0/0 → **0/0/0** (up=0) |
+  | `cave-lantern` (259, L=3) | 28 → 29 | 9/10 (1) / 5/10 (5) | 48/82 (34) / 21/82 (61) | 0.26/0.19/0.39/3.69 → **0.25/0.19/0.24/2.36** | 0.417 → 0.650 | 0/0/0 → **0/0/0** (up=0) |
+  | `heavy-outdoor-339` (380bb, no fog) | 30 → 38 | 14/17 (3) / 7/17 (10) | 256/380 (124) / 97/380 (283) | 0.28/0.20/0.41/2.51 → **0.31/0.21/0.66/1.58** | 0.808 → **0.294 (-64%)** | 0/0/22 → **0/0/0** (up=22) |
+  | `heavy-anim-472` (468w/306bb/16L) | 13 → 17 | 8/13 (5) / 6/13 (7) | 149/306 (157) / 64/306 (242) | 0.47/0.20/2.39/4.39 → **0.29/0.20/0.78/2.41** | 0.843 → **0.433 (-49%)** | 0/0/22 → **0/0/0** (up=22) |
 
 ### Planned Next Milestones
 
 - **P3 (`experimental-p3`):** **Done.**
-- **P4 (`experimental-p4`):** Scale and performance for large view distances at `3840×1600` (spatial chunk batching, frustum culling, instanced/sorted billboards).
+- **P4 (`experimental-p4`):** **Done.**
 - **P5 (optional):** Subtle peripheral projection warp and/or derived micro-bevel normal detail if desired after evaluating P4.

@@ -78,8 +78,8 @@ internal sealed class SceneLightingEngine : IDisposable
     byte[] dynamicShadow = [];
     byte[] uploadRg = [];
 
-    int lastWallRebuild = -1;
-    int lastBillboardRebuild = -1;
+    int lastWallVersion = -1;
+    int lastBillboardVersion = -1;
     ulong lastDynamicShadowHash = 0;
     Environment3DKind lastLightEnvKind = (Environment3DKind)(-1);
     float lastLightDaylight = -1.0f;
@@ -143,17 +143,17 @@ internal sealed class SceneLightingEngine : IDisposable
     }
 
     public FrameLightingUniforms PrepareFrame(
-        SurfaceMeshBatch floorCeilingBatch,
-        SurfaceMeshBatch wallBatch,
-        BillboardMeshBatch billboardBatch,
+        ChunkedSurfaceBatch floorCeilingBatch,
+        ChunkedSurfaceBatch wallBatch,
+        InstancedBillboardBatch billboardBatch,
         ExperimentalTextureCache textureCache,
         Experimental3DState uniforms,
         Vector3 cameraWorldPos,
         float elapsedSeconds)
     {
         var env = uniforms.Environment;
-        bool wallsChanged = wallBatch.RebuildCount != lastWallRebuild;
-        bool bbChanged = billboardBatch.RebuildCount != lastBillboardRebuild;
+        bool wallsChanged = wallBatch.ContentVersion != lastWallVersion;
+        bool bbChanged = billboardBatch.ContentVersion != lastBillboardVersion;
         bool epochChanged = textureCache.CacheEpoch != lastTextureEpoch;
 
         bool needAoRebuild = wallsChanged || !aoValid;
@@ -180,8 +180,8 @@ internal sealed class SceneLightingEngine : IDisposable
             lastTextureEpoch = textureCache.CacheEpoch;
         }
 
-        lastWallRebuild = wallBatch.RebuildCount;
-        lastBillboardRebuild = billboardBatch.RebuildCount;
+        lastWallVersion = wallBatch.ContentVersion;
+        lastBillboardVersion = billboardBatch.ContentVersion;
 
         SelectFrameLights(cameraWorldPos, env, elapsedSeconds);
         return BuildFrameUniforms(uniforms, cameraWorldPos, elapsedSeconds);
@@ -196,9 +196,9 @@ internal sealed class SceneLightingEngine : IDisposable
     }
 
     void RebuildAoShadowMap(
-        SurfaceMeshBatch floorCeilingBatch,
-        SurfaceMeshBatch wallBatch,
-        BillboardMeshBatch billboardBatch,
+        ChunkedSurfaceBatch floorCeilingBatch,
+        ChunkedSurfaceBatch wallBatch,
+        InstancedBillboardBatch billboardBatch,
         in Scene3DEnvironment env,
         bool forceStaticRebuild)
     {
@@ -308,7 +308,7 @@ internal sealed class SceneLightingEngine : IDisposable
             if (!wall.Visible || wall.Type != SurfaceType.Wall)
                 continue;
 
-            SurfaceMeshBatch.GetWallSegment(wall, out float e0x, out float e0z, out float e1x, out float e1z, out float nx, out float nz);
+            ChunkedSurfaceBatch.GetWallSegment(wall, out float e0x, out float e0z, out float e1x, out float e1z, out float nx, out float nz);
             float dx = e1x - e0x;
             float dz = e1z - e0z;
             float len = MathF.Sqrt(dx * dx + dz * dz);
@@ -441,8 +441,8 @@ internal sealed class SceneLightingEngine : IDisposable
     }
 
     void ExtractStaticLights(
-        SurfaceMeshBatch wallBatch,
-        BillboardMeshBatch billboardBatch,
+        ChunkedSurfaceBatch wallBatch,
+        InstancedBillboardBatch billboardBatch,
         ExperimentalTextureCache textureCache,
         in Scene3DEnvironment env)
     {
@@ -598,7 +598,7 @@ internal sealed class SceneLightingEngine : IDisposable
 
                 if (animatedSconce || staticWindowOrSconce)
                 {
-                    SurfaceMeshBatch.GetWallSegment(wall, out float e0x, out float e0z, out float e1x, out float e1z, out float nx, out float nz);
+                    ChunkedSurfaceBatch.GetWallSegment(wall, out float e0x, out float e0z, out float e1x, out float e1z, out float nx, out float nz);
                     float cx = 0.5f * (e0x + e1x) + nx * 0.35f * block;
                     float cz = 0.5f * (e0z + e1z) + nz * 0.35f * block;
                     float cy = Math.Clamp(wall.Y - wall.Height * em.WarmCentroidY, 0.20f * wallH, 0.85f * wallH);

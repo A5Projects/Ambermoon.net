@@ -583,12 +583,13 @@ internal sealed class ExperimentalBillboardShader : IDisposable
         """;
 
         string vert = ExperimentalShaderBuilder.VertexHeader(state) + """
-        in vec3 position;
-        in vec3 center;
-        in uint orientation;
-        in vec2 uv;
-        in float texLayer;
-        in float extrude;
+        in vec2 unitCorner;
+        in vec3 instCenter;
+        in vec2 instSize;
+        in vec2 instUvScale;
+        in float instTexLayer;
+        in float instExtrude;
+        in uint instOrientation;
 
         uniform mat4 projMat;
         uniform mat4 mvMat;
@@ -604,20 +605,26 @@ internal sealed class ExperimentalBillboardShader : IDisposable
 
         void main()
         {
-            vec3 offset = (position - center);
-            vec4 localPos = mvMat * vec4(center, 1.0);
-            if (orientation == 0u)
+            vec2 offset;
+            offset.x = unitCorner.x * instSize.x;
+            vec2 uv;
+            vec4 localPos = mvMat * vec4(instCenter, 1.0);
+            if (instOrientation == 0u)
             {
-                localPos += vec4(offset.xy, extrude, 0.0);
+                offset.y = -unitCorner.y * instSize.y;
+                uv = vec2((unitCorner.x + 0.5) * instUvScale.x, unitCorner.y * instUvScale.y);
+                localPos += vec4(offset, instExtrude, 0.0);
             }
             else
             {
+                offset.y = (0.5 - unitCorner.y) * instSize.y;
+                uv = vec2((unitCorner.x + 0.5) * instUvScale.x, (1.0 - unitCorner.y) * instUvScale.y);
                 vec4 rotatedOffset = -1.0 * mvMat * vec4(offset.x, 0.0, offset.y, 0.0);
                 localPos += vec4(rotatedOffset.x, 0.0, rotatedOffset.z, 0.0);
             }
             varUv = uv;
-            varTexLayer = texLayer;
-            isFloorBillboard = orientation != 0u ? 1.0 : 0.0;
+            varTexLayer = instTexLayer;
+            isFloorBillboard = instOrientation != 0u ? 1.0 : 0.0;
             // localPos = R * (worldPos - cameraWorldPos) with orthogonal R => worldPos = camera + localPos * R.
             varWorldPos = cameraWorldPos + (localPos.xyz * mat3(mvMat));
             gl_Position = projMat * localPos;
@@ -628,12 +635,13 @@ internal sealed class ExperimentalBillboardShader : IDisposable
 
         program = ExperimentalShaderBuilder.Build(state, frag, vert,
         [
-            (0, "position"),
-            (1, "center"),
-            (2, "orientation"),
-            (3, "uv"),
-            (4, "texLayer"),
-            (5, "extrude"),
+            (0, "unitCorner"),
+            (1, "instCenter"),
+            (2, "instSize"),
+            (3, "instUvScale"),
+            (4, "instTexLayer"),
+            (5, "instExtrude"),
+            (6, "instOrientation"),
         ]);
     }
 

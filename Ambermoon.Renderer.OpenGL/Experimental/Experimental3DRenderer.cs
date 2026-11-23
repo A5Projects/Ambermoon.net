@@ -9,6 +9,35 @@ namespace Ambermoon.Renderer.OpenGL.Experimental;
 using Render;
 using Texture = Ambermoon.Renderer.OpenGL.Texture;
 
+internal readonly record struct Experimental3DFrameStats(
+    ulong FrameIndex,
+    bool FrustumCullingEnabled,
+    int FloorCeilingTotalChunks,
+    int FloorCeilingVisibleChunks,
+    int FloorCeilingCulledChunks,
+    int FloorCeilingVisibleQuads,
+    int FloorCeilingDrawCalls,
+    int FloorCeilingRebuilds,
+    int WallTotalChunks,
+    int WallVisibleChunks,
+    int WallCulledChunks,
+    int WallVisibleQuads,
+    int WallDrawCalls,
+    int WallRebuilds,
+    int TotalBillboards,
+    int VisibleBillboards,
+    int CulledBillboards,
+    int BillboardDrawCalls,
+    int BillboardInstanceUploads,
+    int BillboardRebuilds,
+    int TotalDrawCalls)
+{
+    public int TotalChunks => FloorCeilingTotalChunks + WallTotalChunks;
+    public int VisibleChunks => FloorCeilingVisibleChunks + WallVisibleChunks;
+    public int CulledChunks => FloorCeilingCulledChunks + WallCulledChunks;
+    public int VisibleQuads => FloorCeilingVisibleQuads + WallVisibleQuads + VisibleBillboards;
+}
+
 /// <summary>
 /// Owns the HDR offscreen 3D render target (<c>RGBA16F</c> with <c>RGBA8</c> fallback),
 /// <see cref="Scene3DBuilder"/> meshes, <see cref="ExperimentalTextureCache"/> RGBA texture arrays,
@@ -22,6 +51,7 @@ internal sealed class Experimental3DRenderer : IDisposable
     readonly ExperimentalBillboardShader billboardShader;
     readonly ExperimentalCompositeShader compositeShader;
     readonly long startTimestamp;
+    readonly int statsLogInterval;
     uint compositeVao;
     bool disposed;
 
@@ -31,11 +61,26 @@ internal sealed class Experimental3DRenderer : IDisposable
     public Experimental3DState Uniforms { get; } = new();
     public ulong FramesRendered { get; private set; }
     public Size LastTargetSize { get; private set; } = new(0, 0);
+    public bool FrustumCullingEnabled { get; set; } = true;
+    public Experimental3DFrameStats LastFrameStats { get; private set; }
 
     public Experimental3DRenderer(State state)
     {
         this.state = state;
         startTimestamp = Stopwatch.GetTimestamp();
+
+        string cullEnv = Environment.GetEnvironmentVariable("AMBERMOON_EXP3D_FRUSTUM_CULLING");
+        if (!string.IsNullOrWhiteSpace(cullEnv)
+            && (cullEnv.Equals("0", StringComparison.OrdinalIgnoreCase)
+                || cullEnv.Equals("false", StringComparison.OrdinalIgnoreCase)))
+        {
+            FrustumCullingEnabled = false;
+        }
+
+        string statsEnv = Environment.GetEnvironmentVariable("AMBERMOON_EXP3D_STATS_INTERVAL");
+        if (int.TryParse(statsEnv, out int parsedInterval) && parsedInterval > 0)
+            statsLogInterval = parsedInterval;
+
         Scene = new Scene3DBuilder(state);
         TextureCache = new ExperimentalTextureCache(state);
         Lighting = new SceneLightingEngine(state);
@@ -119,35 +164,46 @@ internal sealed class Experimental3DRenderer : IDisposable
         gl.Enable(EnableCap.CullFace);
         gl.Disable(EnableCap.DepthTest);
 
+        bool cullingEnabled = FrustumCullingEnabled;
+        Frustum3D frustum = cullingEnabled
+            ? Frustum3D.Extract(state.CurrentProjectionMatrix, state.CurrentModelViewMatrix)
+            : Frustum3D.AllVisible;
+
         if (Uniforms.LightingMode == Lighting3DMode.Atmospheric)
             Lighting.BindAoShadowMap(1);
 
+        bool drewFloorCeiling = false;
         if (ceilingLayer != null && ceilingLayer.Visible && ceilingTexture != null && palette != null)
         {
             var ctx = MakeContext(ceilingTexture);
             surfaceShader.BindAndApply(Uniforms, lightingUniforms, Lighting);
-            Scene.FloorCeilingBatch.Draw(TextureCache, ceilingTexture, palette, Uniforms, ctx, frameIndex,
+            Scene.FloorCeilingBatch.Draw(TextureCache, ceilingTexture, palette, Uniforms, ctx, frameIndex, in frustum,
                 bucket => surfaceShader.SetLayerTextureSize(bucket.Width, bucket.Height));
+            drewFloorCeiling = true;
         }
 
         gl.Enable(EnableCap.DepthTest);
 
+        bool drewWalls = false;
         if (wallLayer != null && wallLayer.Visible && wallTexture != null && palette != null)
         {
             var ctx = MakeContext(wallTexture);
             surfaceShader.BindAndApply(Uniforms, lightingUniforms, Lighting);
-            Scene.WallBatch.Draw(TextureCache, wallTexture, palette, Uniforms, ctx, frameIndex,
+            Scene.WallBatch.Draw(TextureCache, wallTexture, palette, Uniforms, ctx, frameIndex, in frustum,
                 bucket => surfaceShader.SetLayerTextureSize(bucket.Width, bucket.Height));
+            drewWalls = true;
         }
 
         gl.Disable(EnableCap.CullFace);
 
+        bool drewBillboards = false;
         if (billboardLayer != null && billboardLayer.Visible && billboardTexture != null && palette != null)
         {
             var ctx = MakeContext(billboardTexture);
             billboardShader.BindAndApply(Uniforms, lightingUniforms, camPos.X, camPos.Y, camPos.Z);
-            Scene.BillboardBatch.Draw(TextureCache, billboardTexture, palette, Uniforms, ctx, frameIndex,
+            Scene.BillboardBatch.Draw(TextureCache, billboardTexture, palette, Uniforms, ctx, frameIndex, in frustum, camPos,
                 bucket => billboardShader.SetLayerTextureSize(bucket.Width, bucket.Height));
+            drewBillboards = true;
         }
 
         gl.ActiveTexture(GLEnum.Texture1);
@@ -186,6 +242,44 @@ internal sealed class Experimental3DRenderer : IDisposable
         Texture.InvalidateActiveTexture();
 
         FramesRendered++;
+
+        int fcDraws = drewFloorCeiling ? Scene.FloorCeilingBatch.DrawCalls : 0;
+        int wallDraws = drewWalls ? Scene.WallBatch.DrawCalls : 0;
+        int bbDraws = drewBillboards ? Scene.BillboardBatch.DrawCalls : 0;
+        LastFrameStats = new Experimental3DFrameStats(
+            FrameIndex: FramesRendered,
+            FrustumCullingEnabled: cullingEnabled,
+            FloorCeilingTotalChunks: Scene.FloorCeilingBatch.TotalChunks,
+            FloorCeilingVisibleChunks: drewFloorCeiling ? Scene.FloorCeilingBatch.VisibleChunks : 0,
+            FloorCeilingCulledChunks: drewFloorCeiling ? Scene.FloorCeilingBatch.CulledChunks : Scene.FloorCeilingBatch.TotalChunks,
+            FloorCeilingVisibleQuads: drewFloorCeiling ? Scene.FloorCeilingBatch.VisibleQuads : 0,
+            FloorCeilingDrawCalls: fcDraws,
+            FloorCeilingRebuilds: Scene.FloorCeilingBatch.RebuildCount,
+            WallTotalChunks: Scene.WallBatch.TotalChunks,
+            WallVisibleChunks: drewWalls ? Scene.WallBatch.VisibleChunks : 0,
+            WallCulledChunks: drewWalls ? Scene.WallBatch.CulledChunks : Scene.WallBatch.TotalChunks,
+            WallVisibleQuads: drewWalls ? Scene.WallBatch.VisibleQuads : 0,
+            WallDrawCalls: wallDraws,
+            WallRebuilds: Scene.WallBatch.RebuildCount,
+            TotalBillboards: Scene.BillboardBatch.TotalBillboards,
+            VisibleBillboards: drewBillboards ? Scene.BillboardBatch.VisibleBillboards : 0,
+            CulledBillboards: drewBillboards ? Scene.BillboardBatch.CulledBillboards : Scene.BillboardBatch.TotalBillboards,
+            BillboardDrawCalls: bbDraws,
+            BillboardInstanceUploads: Scene.BillboardBatch.InstanceUploads,
+            BillboardRebuilds: Scene.BillboardBatch.RebuildCount,
+            TotalDrawCalls: fcDraws + wallDraws + bbDraws);
+
+        if (statsLogInterval > 0 && (FramesRendered % (ulong)statsLogInterval) == 0)
+        {
+            var s = LastFrameStats;
+            Console.WriteLine(
+                $"[EXP3D_P4] frame={s.FrameIndex} cull={(s.FrustumCullingEnabled ? 1 : 0)} " +
+                $"chunks={s.VisibleChunks}/{s.TotalChunks} (culled={s.CulledChunks}, walls={s.WallVisibleChunks}/{s.WallTotalChunks}) " +
+                $"quads={s.WallVisibleQuads}+{s.FloorCeilingVisibleQuads} " +
+                $"bb={s.VisibleBillboards}/{s.TotalBillboards} (culled={s.CulledBillboards}, uploads={s.BillboardInstanceUploads}) " +
+                $"draws={s.TotalDrawCalls} (fc={s.FloorCeilingDrawCalls},w={s.WallDrawCalls},bb={s.BillboardDrawCalls}) " +
+                $"rebuilds=(fc={s.FloorCeilingRebuilds},w={s.WallRebuilds},bb={s.BillboardRebuilds})");
+        }
     }
 
     public void Dispose()
