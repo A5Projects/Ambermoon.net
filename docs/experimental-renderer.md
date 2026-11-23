@@ -1,6 +1,6 @@
 # Experimental 3D Renderer & Pacing Changes
 
-Ambermoon Experimental v1.2.0-preview.2+ includes renderer milestones **P0**, **P1**, **P2**, **P3**, and **P4**, developed from Immersive Edition v1.2.0 at `5c3cbd00`. [Experimental branch](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) · [Windows preview](https://github.com/A5Projects/Ambermoon.net/releases/tag/experimental-v1.2.0-preview.2).
+Ambermoon Experimental v1.2.0-preview.2+ includes renderer milestones **P0**, **P1**, **P2**, **P3**, **P4**, and **P5**, developed from Immersive Edition v1.2.0 at `5c3cbd00`. [Experimental branch](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) · [Windows preview](https://github.com/A5Projects/Ambermoon.net/releases/tag/experimental-v1.2.0-preview.2).
 
 - **Target platform:** Windows desktop (`win-x64`, self-contained .NET 9 / Silk.NET OpenGL).
 - **Compatibility:** Savegame format, 2D maps, UI/HUD, dialogs, inventory, combat, graphic filters (`Smooth` / `Blur` / `CRT`), screen effects (`Sepia` / `Grayscale`), and Original/Advanced balance remain fully compatible with Immersive Edition v1.2.0.
@@ -22,7 +22,7 @@ Ambermoon Experimental v1.2.0-preview.2+ includes renderer milestones **P0**, **
 - **F11 exclusive fullscreen keeps custom/overclocked refresh rates:** Switching window modes with `F11` (`Normal` → `Fullscreen` → `Borderless`) previously caused exclusive fullscreen to fall back to a lower base refresh rate (e.g. `75 Hz` instead of an overclocked `84 Hz` desktop mode). Exclusive fullscreen now preserves the monitor's active refresh rate.
 - **Clean mountain skyline in outdoor fog:** Outdoor haze still softens the 3D streets, buildings, and distant objects using sky-derived colours, while leaving the distant mountain backdrop untouched (fixing the solid orange/coloured band that previously appeared over the skyline).
 
-### 2. New Experimental 3D renderer, texture filtering, atmospheric lighting & P4 scale/performance (P1–P4)
+### 2. New Experimental 3D renderer, texture filtering, atmospheric lighting, P4 scale & P5 fidelity (P1–P5)
 
 Instead of rendering 3D worlds directly from 8-bit palette-index atlases with manual multi-tap shader workarounds, the **Experimental** 3D renderer converts active 3D textures into true colour (RGBA) GPU texture arrays with hardware mipmaps and **16× anisotropic filtering** across floors, ceilings, walls, and 3D objects/NPCs, followed by an HDR atmospheric lighting and colour pass.
 
@@ -32,18 +32,18 @@ Three live settings appear on **Options Page 5** (all take effect immediately wi
    - **`Experimental` / `Experimentell`** *(default)* — uses the new 3D renderer pass.
    - **`Classic` / `Klassisch`** — switches immediately back to the original Immersive Edition v1.2.0 renderer for instant A/B comparison.
 2. **`3D textures` / `3D-Texturen`** (Page 5, slot 2 — applies when `Experimental` is active):
-   - **`Edge-directed` / `Kantengeführt`** *(default)* — pre-upscales 3D pixel art 4× along diagonal contours and slopes before mipmapping. Keeps pixel-art stonework, timber beams, arches, and foliage cohesive while softening harsh stairstep jumps on nearby side walls during movement (especially noticeable on large 60–84 Hz screens).
+   - **`Edge-directed` / `Kantengeführt`** *(default)* — keeps 3D billboards/NPCs/barrels at crisp native 1× pixel art with anti-aliased pixel-grid sampling so 1–2 px faces, cloaks, and barrel staves never melt, while applying restrained, pixel-preserving 4× edge smoothing on walls, floors, and ceilings (preserving each pixel's 2×2 core, brick grain, and mortar while softening diagonal stair-steps and motion shimmer).
    - **`Sharp bilinear` / `Scharf bilinear`** — keeps native 1× pixel blocks with crisp interiors and subtle sub-pixel edge anti-aliasing up close, plus full hardware mipmaps and 16× anisotropic filtering in the distance.
    - **`Crisp` / `Pixelgenau`** — pure razor-sharp original Amiga pixels up close, while still using full hardware mipmaps and 16× anisotropic filtering on receding floors and distant walls so distant shimmer stays gone.
 3. **`3D lighting` / `3D-Beleuchtung`** (Page 5, slot 3 — applies when `Experimental` is active):
    - **`Atmospheric` / `Atmosphärisch`** *(default)* — enables environment-aware hemisphere & directional sunlight, smooth radial player torch/lantern glow, dynamic flickering point lights from real candles/torches/candelabra/magic/lava, subtle floor/ceiling/corner contact AO and object shadows, warm-highlight/cool-shadow split-toning, height-aware exponential haze, soft highlight roll-off, and subtle ordered dithering.
    - **`Original`** — keeps P2's flat original palette shading and linear classic fog inside the Experimental pipeline for instant comparison.
 
-**What improved visually and in performance in P2–P4:**
+**What improved visually and in performance in P2–P5:**
 - **Zero distant floor & wall shimmer** across all three texture modes, replacing the old 8-tap manual floor/wall filters in the Experimental pass.
-- **Cleaner nearby walls in motion** with `Edge-directed` as the default.
+- **Cleaner nearby walls in motion with crisp sprites (P2 & P5):** `Edge-directed` keeps billboards/NPCs/props at razor-sharp native 1× pixel art while using restrained pixel-preserving smoothing on walls, floors, and ceilings.
 - **Zero dark fringes or sky-colour bleed** around keyed openings (Illien hedges, barred windows, arches, trees, and NPC/monster billboards), and distant hedges/foliage keep their visual density instead of thinning out.
-- **Grounded, mood-lit spaces (P3):** Wall-to-floor seams, ceiling seams, concave 90° corners, columns, and NPCs rest naturally on subtle ambient-occlusion shadows; dusk streets and night towns balance cool twilight/moonlight against warm lantern glow; palace halls and crypts catch real warm pools from animated candelabra, sconces, and sparks; dark dungeons preserve true pitch-black `Light = 0` darkness and close cleanly down distant corridors, while outdoor sky, stars, and distant mountain horizons remain untouched.
+- **Grounded, mood-lit spaces (P3 & P5):** Wall-to-floor seams, ceiling seams, concave 90° corners, columns, and NPCs rest naturally on subtle ambient-occlusion shadows; near-field torch/lantern lighting compresses cleanly without blowing barrels out to flat neon orange; red cloaks and ordinary props never falsely self-light; solid opaque walls occlude torch and point-light pools (while transparent grates and arches let light pass); walls, floors, and ceilings gain subtle strictly-matte pixel-art micro-relief with zero specular shine or distant shimmer; and verified flames, candles, chandeliers, lava, magic, and glowing wall sconces receive a restrained HDR emissive halo. Dark dungeons preserve true pitch-black `Light = 0` darkness, while outdoor sky, stars, and distant mountain horizons remain untouched.
 - **High-resolution scale & smooth animated scenes (P4):** Static wall/floor/ceiling meshes are partitioned into `8×8`-block spatial chunks with dirty-only per-chunk rebuilds, off-screen chunks and billboards are culled against the active 3D view frustum with zero pop-in, and billboards render via GPU instancing so animation ticks never rebuild monolithic quad VBO/EBOs (cutting sustained animation-tick frame time by `49%–64%` on heavy animated maps at `3840×1600`).
 - **All classic visual effects still work:** day/dusk/night palette transitions, Light spell darkness falloff, scene fades, outdoor/dungeon fog, `Smooth`/`Blur`/`CRT` filters, and `Sepia`/`Grayscale` effects.
 
@@ -60,8 +60,11 @@ Three live settings appear on **Options Page 5** (all take effect immediately wi
 | `--move-rate` | `20`–`240` | Override logical 3D movement rate (steps/s) |
 | `--frame-stats` | *(flag)* | Write `frame-stats.log` with pacing and mode telemetry on exit |
 
-**Optional Experimental P4 diagnostic environment variables:**
+**Optional Experimental P4/P5 diagnostic environment variables:**
 - `AMBERMOON_EXP3D_FRUSTUM_CULLING=0` (or `false`) — bypasses per-chunk and per-billboard view-frustum culling for A/B invariance testing (default: enabled).
+- `AMBERMOON_EXP3D_WALL_SHADOWS=0` (or `false`) — disables 2D grid DDA wall-occluded torch and point-light shadows (default: enabled in `Atmospheric`).
+- `AMBERMOON_EXP3D_RELIEF=0` (or `false`) — disables matte pixel-art micro-relief normal/crevice shading on walls, floors, and ceilings (default: enabled in `Atmospheric`).
+- `AMBERMOON_EXP3D_BLOOM=0` (or `false`) — disables restrained HDR emissive bloom on verified light emitters (default: enabled in `Atmospheric`).
 - `AMBERMOON_EXP3D_STATS_INTERVAL=<N>` — logs a compact `[EXP3D_P4]` chunk/billboard/draw/upload/rebuild telemetry line to stdout every `N` rendered Experimental 3D frames (default: disabled).
 
 ---
@@ -178,6 +181,28 @@ Goal: scale the Experimental 3D renderer cleanly to `3840×1600` and maximum vie
   - `SceneLightingEngine` tracks `ChunkedSurfaceBatch.ContentVersion` and `InstancedBillboardBatch.ContentVersion` so static wall AO, dynamic billboard blob shadows, and latched chandelier/torch emitters stay synchronized with zero unnecessary rebuilds.
   - `Experimental3DRenderer` extracts `Frustum3D` once per frame and exposes `FrustumCullingEnabled` (`AMBERMOON_EXP3D_FRUSTUM_CULLING=0/false` override + runtime toggle), `LastFrameStats` (`Experimental3DFrameStats`), and optional periodic logging via `AMBERMOON_EXP3D_STATS_INTERVAL=<N>`.
 
+### Milestone P5 (`experimental-p5`) — Fidelity, True Light & Surface Depth
+
+Goal: refine pixel-art preservation, near-field dungeon lighting balance, solid-wall light occlusion, subtle matte surface micro-relief, and emitter-only HDR bloom while keeping Classic and Original (`SharpBilinear`/`Crisp`) bit-exact, `Light = 0` `#000000`, `0` GL errors, and `3840×1600` performance comfortably inside `84 Hz` and `168 fps` budgets.
+
+- **D1 — Less-painterly `EdgeDirected` + native 1× crisp billboards (`EdgeDirectedUpscaler.cs`, `ExperimentalTextureCache.cs`, `Experimental3DShaders.cs`):**
+  - `ExperimentalTextureCache.GetUpscaleFactor(filterMode, alphaMode, srcW, srcH)` keeps billboards (`alphaMode == 3`) at native `1×` resolution in all filter modes; `ExperimentalBillboardShader` samples `filterMode == 0` (`EdgeDirected`) with anti-aliased `SharpBilinear` pixel-grid sampling so 1–2 px NPC faces, cloaks, and barrel staves never melt into oil-painted blobs.
+  - `EdgeDirectedUpscaler.Upscale4x` preserves the inner `2×2` pixel core `100%` anchored to original texel `E` on opaque interiors, tightens opaque direction thresholds (`4.8` / `2.6`), and blends outer-ring subpixels at `45%` smoothing (retaining `80%` silhouette smoothing on alpha-cutout edges), keeping stonework, mortar, and wood grain crisp while softening diagonal stair-steps and motion shimmer. `SharpBilinear` and `Crisp` remain untouched.
+- **D2 — Non-clipping near-field lighting & emitter-gated `selfLit` (`ExperimentalLighting.cs`, `InstancedBillboardBatch.cs`, `Experimental3DShaders.cs`):**
+  - Desaturates Dungeon (`L0..L3` player light colours & intensities, `splitStrength = 0.34`, calmer `highlightTint`) and OutdoorNight torch/lantern warmth while preserving distinct `Torch < Lantern < Light III` progression and `Light = 0` `#000000`.
+  - Adds a near-field `playerLight` distance floor (`0.45` block surfaces / `0.55` block billboards with `0.74` billboard factor) and hue-preserving `softCompressLit` (linear up to `0.86`, smooth exponential roll-off ceiling `1.00`, non-emitters clamped `<= 1.00`) so close wooden barrels and walls retain full stave/brick contrast with zero neon-orange clipping and zero false bloom.
+  - Tracks verified + latched emissive billboards in `SceneLightingEngine.EmissiveBillboards` (`EmissiveSetVersion`), packs `isEmissive` into `BillboardInstance.Orientation` bit `1` (`0x2u`), and gates billboard `selfLit` strictly on `(isEmissiveBillboard > 0.5) && (isWarmGlow || isMagicGlow)` aligned with `AnalyzeEmissive` Amiga 12-bit flame/magic thresholds — eliminating false red-cloak glow on NPCs while keeping animated chandeliers rock-steady.
+- **D3 — 2D Grid DDA Wall-Occluded Torch & Point-Light Shadows (`ExperimentalLighting.cs`, `Experimental3DShaders.cs`, `Experimental3DRenderer.cs`):**
+  - Packs N/S/E/W opaque (`!wall.Alpha`) wall-face occlusion bits (`1/2/4/8`) symmetrically across adjacent tile cells into a tiny `GL_R8` texture (`<= 41×41`, bound on unit `2`, rebuilt only when `wallBatch.ContentVersion` or grid params change; transparent grates/arches let light pass).
+  - Performs fast 2D grid DDA ray visibility checks in `ExperimentalSurfaceShader` (starting `+0.08 * block` along the unperturbed geometric normal for zero self-shadow acne) and `ExperimentalBillboardShader` (starting at `varBillboardCenterXZ` for upright sprites), with a 3-tap soft doorway penumbra (`±0.10` block clamped inside the player's cell) for `playerLight`. Controlled via `WallShadowsEnabled` / `AMBERMOON_EXP3D_WALL_SHADOWS=0`.
+- **D4 — Strictly Matte Pixel-Art Micro-Relief (`EdgeDirectedUpscaler.cs`, `ExperimentalTextureCache.cs`, `Experimental3DShaders.cs`, `Experimental3DRenderer.cs`):**
+  - `TextureBucketKey` includes `HasRelief = (alphaMode != 3)` so only floor/ceiling/wall buckets allocate a paired `RGBA8` `ReliefTextureId` array (unit `3`, copied during `Grow` and freed on `Dispose`; zero billboard relief VRAM).
+  - `GenerateReliefMipChain` (baked inside `Parallel.For`) computes compressed 3×3 luminance Sobel `(dX, dY)` (`R/G`), subtle opaque-neighbor micro-crevice (`B`, `[0.78..1.0]`), and cutout-damped relief weight (`A`, sharply damped on foliage/hedges with transparent fraction `> 0.12..0.25`), smoothly upsampling to `outW×outH` and fading higher mips (`0.55^L` slopes/weight, `0.60^L` crevice) toward flat `(128, 128, 255, 0)`.
+  - `ExperimentalSurfaceShader` derives analytical `(T, B)` directly from `varNormal`/`surfaceKind` with zero vertex format changes, fades relief across `4.5..11.0` blocks, and applies strictly diffuse Lambertian normal perturbation + subtle crevice darkening (**zero specular shine**). Controlled via `ReliefEnabled` / `AMBERMOON_EXP3D_RELIEF=0`.
+- **D5 — Restrained HDR Emissive Bloom (`ExperimentalBloomPass.cs`, `Experimental3DShaders.cs`, `Experimental3DRenderer.cs`):**
+  - Lightweight 3-mip (`half`/`quarter`/`eighth`) `Rgba16f` (with `Rgba8` fallback) ping-pong FBO pass prefiltering `sceneTarget` strictly inside `mapViewArea` at `peak > 1.02` (capped at `2.0`, temporarily setting `Linear`+`ClampToEdge` and restoring `Nearest`), followed by separable 9-tap (5-fetch) H/V Gaussian blur and progressive 4-tap tent upsample combine into a single half-res halo texture (`unit 1` in `ExperimentalCompositeShader`, `bloomIntensity = 0.38`).
+  - Only verified `selfLit` billboard flames/magic (`1.60` HDR, fog-resistant `×0.22`) and dark-scene luminous wall sconces (`1.50` HDR, fog-resistant `×0.30`) exceed `1.02`, guaranteeing `0` bloom contamination on barrels, cloaks, walls, sky, and UI. Bypassed in `Original` mode, `Light = 0`, or `BloomEnabled = false` (`AMBERMOON_EXP3D_BLOOM=0`).
+
 ### Key File Map (Delta vs `main` `5c3cbd00`)
 
 | Area | New / Modified Files |
@@ -185,11 +210,11 @@ Goal: scale the Experimental 3D renderer cleanly to `3840×1600` and maximum vie
 | **Frame pacing & display** | `Ambermoon.net/FramePacer.cs` *(new)*, `Ambermoon.net/FrameStats.cs` *(new)*, `Ambermoon.net/GameWindow.cs`, `Ambermoon.net/CommandLineOptions.cs` |
 | **3D movement timeline** | `Ambermoon.Core/Game/Movement.cs`, `Input.cs`, `Ambermoon.Core/Render/MovementClock.cs`, `ICamera3D.cs`, `Player3D.cs`, `Ambermoon.Renderer.OpenGL/Camera3D.cs` |
 | **Outdoor fog & environment** | `Ambermoon.Core/Render/RenderMap3D.cs`, `docs/outdoor-fog.md` |
-| **Experimental 3D renderer, P3 lighting & P4 scale** | `Ambermoon.Renderer.OpenGL/Experimental/IScene3DObserver.cs` *(new)*, `Scene3DBuilder.cs` *(new)*, `Experimental3DRenderer.cs` *(new)*, `Experimental3DShaders.cs` *(new)*, `ExperimentalTextureCache.cs` *(new)*, `EdgeDirectedUpscaler.cs` *(new)*, `ExperimentalLighting.cs` *(new)*, `Frustum3D.cs` *(new)*, `ChunkedSurfaceBatch.cs` *(new)*, `InstancedBillboardBatch.cs` *(new)* |
+| **Experimental 3D renderer, lighting, P4 scale & P5 fidelity** | `Ambermoon.Renderer.OpenGL/Experimental/IScene3DObserver.cs` *(new)*, `Scene3DBuilder.cs` *(new)*, `Experimental3DRenderer.cs` *(new)*, `Experimental3DShaders.cs` *(new)*, `ExperimentalTextureCache.cs` *(new)*, `EdgeDirectedUpscaler.cs` *(new)*, `ExperimentalLighting.cs` *(new)*, `Frustum3D.cs` *(new)*, `ChunkedSurfaceBatch.cs` *(new)*, `InstancedBillboardBatch.cs` *(new)*, `ExperimentalBloomPass.cs` *(new)* |
 | **Renderer hooks & HDR FBO** | `Ambermoon.Renderer.OpenGL/RenderView.cs`, `Surface3D.cs`, `RenderLayer.cs`, `Texture.cs`, `FrameBuffer.cs`, `ShaderProgram.cs` |
 | **Config & Options UI** | `Ambermoon.Core/Render/IRenderView.cs`, `ICoreConfiguration.cs`, `Game/Settings.cs`, `GameCore.cs`, `UI/Layout.cs`, `Ambermoon.net/Configuration.cs`, `ModConfiguration.cs`, `AmbermoonAndroid/Configuration.cs`, `Configuration.md` |
 
-### Verified Metrics Summary (P0–P4)
+### Verified Metrics Summary (P0–P5)
 
 - **P0:** `44/44` checks passed; `84.0 fps` exclusive fullscreen (`wglSwapInterval = 1`), `168 fps` (`2x`) & `240 fps` caps verified, `updates/render = 1.00`, timeline walking distance consistent across refresh rates.
 - **P1:** `28/28` checks passed; `0 / 655,360` differing pixels in FBO-to-FBO parity across Newlake, Illien, dungeon, and Baron's palace; `0` Experimental GL errors; `+0` static mesh rebuilds.
@@ -211,8 +236,29 @@ Goal: scale the Experimental 3D renderer cleanly to `3840×1600` and maximum vie
   | `heavy-outdoor-339` (380bb, no fog) | 30 → 38 | 14/17 (3) / 7/17 (10) | 256/380 (124) / 97/380 (283) | 0.28/0.20/0.41/2.51 → **0.31/0.21/0.66/1.58** | 0.808 → **0.294 (-64%)** | 0/0/22 → **0/0/0** (up=22) |
   | `heavy-anim-472` (468w/306bb/16L) | 13 → 17 | 8/13 (5) / 6/13 (7) | 149/306 (157) / 64/306 (242) | 0.47/0.20/2.39/4.39 → **0.29/0.20/0.78/2.41** | 0.843 → **0.433 (-49%)** | 0/0/22 → **0/0/0** (up=22) |
 
-### Planned Next Milestones
+- **P5 (`3840×1600`, `2562×1601` 3D target, RTX 5090):** All 5 deliverables verified (`0` Experimental GL errors; clean `--no-incremental` Release build `0` errors / `0` new warnings; `27/27` Classic + Original `Crisp`/`SharpBilinear` bit-exact `0` diff vs P4; `Light = 0` `#000000` preserved):
+  - **D1 (`EdgeDirected` + 1× billboards):** `weinkeller-rogue` center diff vs `SharpBilinear` `2.89 → 0.66 (-77%)`; `weinkeller-barrels` `4.38 → 1.69 (-61%)`.
+  - **D2 (Lighting & `selfLit`):** `weinkeller-barrels` `clip>=250` `2.15% → 0.00%`, `neonOrange` `2.59% → 0.00%`; `weinkeller-rogue` false red-cloak `neonRed` `0.284% → 0.000%`; `keller` progression `Torch(56.2) < Lantern(68.5) < LightIII(74.0)` with `LightIII` clipping `9.18% → 0.00%`.
+  - **D3 (Wall occlusion):** `paladingilde-emitters` blocks behind-wall bleed (`lumaOn=57.39 < lumaOff=58.79`, `meanDiff=2.46, maxDiff=29`, P4→P5 luma `77.8 → 57.4`); `barons-palace` open hall chandeliers `[16..16]` steady; `keller-torch` zero self-shadow acne.
+  - **D4 (Matte relief):** `weinkeller-barrels` subtle mortar depth (`meanDiff=0.815, maxDiff=14, clip=0.000%`); `illien-hedges` damped foliage (`meanDiff=0.370, maxDiff=8`); `newlake-day` walk shimmer unchanged (`27.522` ON vs `27.386` OFF).
+  - **D5 (HDR bloom):** `0` false bloom on non-emitters (`newlake-day` `maxDiff=0`, `illien`/`weinkeller` `maxDiff<=1`); verified warm halo on emitters (`paladingilde-emitters` `maxHDR=1.481`, `2,172` bloom texels, `maxDiff=9`; `barons-palace` `maxHDR=1.493`, `220` bloom texels).
+  - **Frame-time budget (`84 Hz` / `11.9 ms` & `168 fps` / `5.95 ms`):**
 
-- **P3 (`experimental-p3`):** **Done.**
-- **P4 (`experimental-p4`):** **Done.**
-- **P5 (optional):** Subtle peripheral projection warp and/or derived micro-bevel normal detail if desired after evaluating P4.
+  | Scene (Map) | P4 Anim180 Avg / p95 / Sust (ms) | P5 Anim180 Avg / p50 / p95 / p99 / Sust (ms) | P5 Sweep Avg / p95 (ms) |
+  | --- | --- | --- | --- |
+  | `weinkeller-barrels` (265, L=1) | 0.313 / 0.382 / 0.323 | **0.768 / 0.289 / 2.503 / 5.771 / 0.801** | 0.766 / 2.628 |
+  | `weinkeller-rogue` (265, L=1) | 0.192 / 0.330 / 0.202 | **0.682 / 0.299 / 2.549 / 4.931 / 0.701** | 0.737 / 2.544 |
+  | `barons-palace` (427, 16L) | 0.260 / 0.563 / 0.236 | **1.050 / 0.430 / 3.167 / 5.700 / 1.051** | 0.956 / 3.165 |
+  | `keller-torch` (259, L=1) | 0.223 / 0.330 / 0.197 | **0.663 / 0.279 / 2.509 / 4.562 / 0.700** | 0.665 / 2.835 |
+  | `newlake-day` (263) | 0.260 / 0.518 / 0.240 | **0.549 / 0.243 / 2.453 / 4.407 / 0.587** | 0.608 / 2.475 |
+  | `illien-hedges` (416) | 0.185 / 0.194 / 0.225 | **0.345 / 0.239 / 0.776 / 1.749 / 0.350** | 0.381 / 0.793 |
+  | `paladingilde-emitters` (472, 16L) | 0.220 / 0.321 / 0.256 | **1.120 / 0.478 / 3.302 / 5.880 / 1.155** | 1.127 / 3.980 |
+
+### Milestones Status
+
+- **P0 (`experimental-p0`) — Pacing, Timing, Display & Fog:** **Done.**
+- **P1 (`experimental-p1`) — Experimental 3D Renderer Scaffold:** **Done.**
+- **P2 (`experimental-p2`) — RGBA Texture Arrays, Mipmaps, 16× Aniso & Edge-Directed Filtering:** **Done.**
+- **P3 (`experimental-p3`) — Atmospheric Lighting, Contact AO & Emissive Point Lights:** **Done.**
+- **P4 (`experimental-p4`) — Spatial Chunk Batching, Frustum Culling & GPU Instanced Billboards:** **Done.**
+- **P5 (`experimental-p5`) — Fidelity, True Light & Surface Depth (crisp 1× billboards, non-clipping light, wall-occluded shadows, matte micro-relief, emitter bloom):** **Done.**

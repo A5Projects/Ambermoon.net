@@ -68,6 +68,8 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         string frag = ExperimentalShaderBuilder.FragmentHeader(state) + """
         uniform sampler2DArray texArray;
         uniform sampler2D aoShadowMap;
+        uniform sampler2D wallOcclusionMap;
+        uniform sampler2DArray reliefArray;
         uniform vec2 layerTexSize;
         uniform int filterMode;
         uniform int lightingMode;
@@ -79,6 +81,10 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         uniform float fade;
 
         uniform vec4 aoMapBounds;
+        uniform vec4 wallOccParams;
+        uniform ivec2 wallOccGridSize;
+        uniform int wallShadowsEnabled;
+        uniform int reliefActive;
         uniform vec3 sunDir;
         uniform vec3 sunColor;
         uniform vec3 skyAmbient;
@@ -101,6 +107,97 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         flat in float varTexLayer;
         flat in float isCutout;
         flat in float surfaceKind;
+
+        vec3 softCompressLit(vec3 lit)
+        {
+            float peak = max(lit.r, max(lit.g, lit.b));
+            if (peak <= 0.86)
+                return lit;
+            float excess = peak - 0.86;
+            float target = 0.86 + 0.14 * (1.0 - exp(-excess / 0.24));
+            return lit * (target / peak);
+        }
+
+        float traceWallVisibility(vec2 startXZ, vec2 endXZ)
+        {
+            if (wallShadowsEnabled == 0 || wallOccGridSize.x <= 0 || wallOccGridSize.y <= 0)
+                return 1.0;
+
+            vec2 a = (startXZ - wallOccParams.xy) * wallOccParams.z;
+            vec2 b = (endXZ - wallOccParams.xy) * wallOccParams.z;
+            ivec2 cell = ivec2(floor(a));
+            ivec2 endCell = ivec2(floor(b));
+            if (cell == endCell)
+                return 1.0;
+
+            vec2 delta = b - a;
+            ivec2 stepDir = ivec2(delta.x >= 0.0 ? 1 : -1, delta.y >= 0.0 ? 1 : -1);
+            vec2 absDelta = abs(delta);
+            vec2 tDelta = vec2(
+                absDelta.x > 1e-5 ? 1.0 / absDelta.x : 1e30,
+                absDelta.y > 1e-5 ? 1.0 / absDelta.y : 1e30);
+            vec2 nextBoundary = vec2(
+                stepDir.x > 0 ? float(cell.x + 1) : float(cell.x),
+                stepDir.y > 0 ? float(cell.y + 1) : float(cell.y));
+            vec2 tMax = vec2(
+                absDelta.x > 1e-5 ? (nextBoundary.x - a.x) / delta.x : 1e30,
+                absDelta.y > 1e-5 ? (nextBoundary.y - a.y) / delta.y : 1e30);
+
+            int maskX = stepDir.x > 0 ? 4 : 8;
+            int maskZ = stepDir.y > 0 ? 2 : 1;
+
+            for (int s = 0; s < 24; ++s)
+            {
+                if (cell == endCell || min(tMax.x, tMax.y) >= 1.0)
+                    return 1.0;
+
+                int bits = 0;
+                if (cell.x >= 0 && cell.x < wallOccGridSize.x && cell.y >= 0 && cell.y < wallOccGridSize.y)
+                    bits = int(texelFetch(wallOcclusionMap, cell, 0).r * 255.0 + 0.5);
+
+                if (abs(tMax.x - tMax.y) < 1e-4)
+                {
+                    if (((bits & maskX) != 0) || ((bits & maskZ) != 0))
+                        return 0.0;
+                    tMax.x += tDelta.x;
+                    cell.x += stepDir.x;
+                }
+                else if (tMax.x < tMax.y)
+                {
+                    if ((bits & maskX) != 0)
+                        return 0.0;
+                    tMax.x += tDelta.x;
+                    cell.x += stepDir.x;
+                }
+                else
+                {
+                    if ((bits & maskZ) != 0)
+                        return 0.0;
+                    tMax.y += tDelta.y;
+                    cell.y += stepDir.y;
+                }
+            }
+            return 1.0;
+        }
+
+        float playerLightVisibility(vec2 startXZ, vec2 lightXZ)
+        {
+            if (wallShadowsEnabled == 0 || wallOccGridSize.x <= 0 || wallOccGridSize.y <= 0)
+                return 1.0;
+
+            float visC = traceWallVisibility(startXZ, lightXZ);
+            vec2 dir = lightXZ - startXZ;
+            float len = length(dir);
+            if (len < 0.15 * wallOccParams.w)
+                return visC;
+
+            vec2 perp = vec2(-dir.y, dir.x) * (0.10 * wallOccParams.w / len);
+            vec2 lp = lightXZ + perp;
+            vec2 lm = lightXZ - perp;
+            float visL = traceWallVisibility(lightXZ, lp) > 0.5 ? traceWallVisibility(startXZ, lp) : visC;
+            float visR = traceWallVisibility(lightXZ, lm) > 0.5 ? traceWallVisibility(startXZ, lm) : visC;
+            return visC * 0.50 + visL * 0.25 + visR * 0.25;
+        }
 
         vec4 samplePremultiplied(vec2 uv, float layer, vec2 uvDx, vec2 uvDy)
         {
@@ -141,6 +238,7 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
             }
 
             float localGlow = 0.0;
+            bool isWallEmitter = false;
 
             if (lightingMode == 1)
             {
@@ -157,7 +255,30 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
                         : varAo;
                 float ao = mix(1.0, aoRaw, envParams.x);
 
-                vec3 N = normalize(varNormal);
+                vec3 geomN = normalize(varNormal);
+                vec3 N = geomN;
+                float crevice = 1.0;
+                if (reliefActive != 0)
+                {
+                    float reliefFade = 1.0 - smoothstep(4.5, 11.0, max(0.0, dist));
+                    if (reliefFade > 0.001)
+                    {
+                        vec4 relief = textureGrad(reliefArray, vec3(varUv, varTexLayer), uvDx, uvDy);
+                        float w = relief.a * reliefFade;
+                        if (w > 0.001)
+                        {
+                            vec3 T = surfaceKind < 0.5 ? vec3(geomN.z, 0.0, -geomN.x) : vec3(1.0, 0.0, 0.0);
+                            vec3 B = surfaceKind < 0.5 ? vec3(0.0, -1.0, 0.0) : vec3(0.0, 0.0, -1.0);
+                            float slopeScale = surfaceKind < 0.5 ? 0.34 : 0.24;
+                            vec2 dSlope = (relief.rg * 2.0 - 1.0) * (w * slopeScale);
+                            N = normalize(geomN - T * dSlope.x - B * dSlope.y);
+                            crevice = mix(1.0, relief.b, w * 0.48);
+                        }
+                    }
+                }
+                ao *= crevice;
+
+                vec2 occStartXZ = varWorldPos.xz + geomN.xz * (0.08 * wallOccParams.w);
                 vec3 hemi = mix(groundAmbient, skyAmbient, 0.5 + 0.5 * N.y);
                 float ndotl = clamp(dot(N, sunDir) * 0.55 + 0.45, 0.0, 1.0);
                 vec3 lit = (hemi + sunColor * ndotl) * ao;
@@ -169,13 +290,18 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
                     float rP = max(playerLightPosRadius.w, 0.001);
                     if (dP < rP)
                     {
-                        vec3 Lp = toPlayer / max(dP, 0.0001);
-                        float nP = surfaceKind > 0.5 ? max(0.42, dot(N, Lp) * 0.58 + 0.42) : max(0.32, dot(N, Lp) * 0.68 + 0.32);
-                        float uP = dP / rP;
-                        float qP = max(0.0, 1.0 - uP * uP);
-                        float falloff = (qP * qP) / (1.0 + 0.11 * dP * dP);
-                        float contrib = playerLightColorIntensity.a * falloff * nP;
-                        lit += playerLightColorIntensity.rgb * contrib;
+                        float visP = playerLightVisibility(occStartXZ, playerLightPosRadius.xz);
+                        if (visP > 0.001)
+                        {
+                            vec3 Lp = toPlayer / max(dP, 0.0001);
+                            float nP = surfaceKind > 0.5 ? max(0.42, dot(N, Lp) * 0.58 + 0.42) : max(0.32, dot(N, Lp) * 0.68 + 0.32);
+                            float uP = dP / rP;
+                            float qP = max(0.0, 1.0 - uP * uP);
+                            float dEff = max(dP, 0.45 * wallOccParams.w);
+                            float falloff = (qP * qP) / (1.0 + 0.14 * dEff * dEff);
+                            float contrib = playerLightColorIntensity.a * falloff * nP * visP;
+                            lit += playerLightColorIntensity.rgb * contrib;
+                        }
                     }
                 }
 
@@ -191,32 +317,37 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
                     float r = max(pr.w, 0.001);
                     if (d < r)
                     {
+                        float visL = traceWallVisibility(occStartXZ, pr.xz);
+                        if (visL <= 0.001)
+                            continue;
                         vec3 L = toL / max(d, 0.0001);
                         float nL = max(0.28, dot(N, L) * 0.68 + 0.32);
                         float u = d / r;
                         float q = max(0.0, 1.0 - u * u);
                         float falloff = (q * q) / (1.0 + 0.22 * d * d);
-                        float contrib = ci.a * falloff * nL;
+                        float contrib = ci.a * falloff * nL * visL;
                         pointAccum += ci.rgb * contrib * (0.50 + 0.50 * ao);
                         localGlow += contrib;
                     }
                 }
                 lit += pointAccum / (vec3(1.0) + pointAccum * 0.65);
 
-                vec3 baseColor = texel.rgb * lit;
-
-                // Preserve strictly vivid luminous fire sconces / night windows without triggering on cave tan or wood.
-                if (surfaceKind < 0.5 && groundAmbient.g < 0.72 &&
-                    ((texel.r > 0.92 && texel.b < 0.18 && texel.g > 0.32 && texel.g <= 0.76)
-                    || (texel.r > 0.95 && texel.g > 0.80 && texel.b < 0.32)))
-                {
-                    baseColor = max(baseColor, texel.rgb * 0.98);
-                    localGlow = max(localGlow, 0.45);
-                }
-
+                vec3 baseColor = texel.rgb * softCompressLit(lit);
                 float luma = dot(baseColor, vec3(0.299, 0.587, 0.114));
                 vec3 grade = mix(shadowTint, highlightTint, smoothstep(0.12, 0.82, clamp(luma, 0.0, 1.0)));
-                vec3 graded = mix(baseColor, baseColor * grade, envParams.y);
+                vec3 graded = clamp(mix(baseColor, baseColor * grade, envParams.y), 0.0, 1.0);
+
+                // Preserve and softly HDR-boost strictly vivid luminous fire sconces / night windows
+                // without triggering on cave tan, stone, or wood.
+                if (surfaceKind < 0.5 && groundAmbient.g < 0.72 &&
+                    ((texel.r >= 0.88 && texel.g >= 0.33 && texel.g <= 0.78 && texel.b <= 0.26 && (texel.r - texel.b) >= 0.62)
+                    || (texel.r >= 0.90 && texel.g >= 0.74 && texel.b <= 0.38 && (texel.r - texel.b) >= 0.50)))
+                {
+                    graded = max(graded, texel.rgb * 1.50);
+                    localGlow = max(localGlow, 0.45);
+                    isWallEmitter = true;
+                }
+
                 outColor = vec4(max(vec3(0.0), graded), texel.a);
             }
 
@@ -254,6 +385,8 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
                         fogFactor = mix(fogFactor, distantFog, fogFadeRange.z);
                     }
                     fogFactor *= 1.0 - min(0.42, localGlow * envParams.w);
+                    if (isWallEmitter)
+                        fogFactor *= 0.30;
                     outColor.rgb = mix(outColor.rgb, fogColor.rgb, fogFactor);
                     outColor.a = originalAlpha;
                 }
@@ -311,7 +444,11 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         ]);
     }
 
-    public void BindAndApply(Experimental3DState data, in FrameLightingUniforms lighting, SceneLightingEngine engine)
+    public void BindAndApply(
+        Experimental3DState data,
+        in FrameLightingUniforms lighting,
+        SceneLightingEngine engine,
+        bool wallShadowsEnabled)
     {
         program.Use();
         program.SetInputMatrix("mvMat", state.CurrentModelViewMatrix.ToArray(), true);
@@ -319,10 +456,13 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         program.SetInputVector2("fogDepth", state.FogDepth3D.Scale, state.FogDepth3D.Offset);
         program.SetInput("texArray", 0);
         program.SetInput("aoShadowMap", 1);
+        program.SetInput("wallOcclusionMap", 2);
+        program.SetInput("reliefArray", 3);
         program.SetInput("filterMode", (int)data.FilterMode);
         program.SetInput("lightingMode", (int)data.LightingMode);
         program.SetInput("light", data.Light);
         program.SetInput("fade", data.Fade);
+        program.SetInput("reliefActive", 0);
 
         bool hasSkyKey = data.SkyColorIndex.HasValue && data.SkyColorIndex.Value <= 31u;
         program.SetInput("fogCap", hasSkyKey ? 0.8f : 1.0f);
@@ -336,7 +476,12 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         if (data.LightingMode == Lighting3DMode.Atmospheric)
         {
             var bounds = engine.AoMapBounds;
+            var occParams = engine.WallOcclusionParams;
+            var occSize = engine.WallOcclusionSize;
             program.SetInputVector4("aoMapBounds", bounds.X, bounds.Y, bounds.Z, bounds.W);
+            program.SetInputVector4("wallOccParams", occParams.X, occParams.Y, occParams.Z, occParams.W);
+            program.SetInputVector2("wallOccGridSize", occSize.Width, occSize.Height);
+            program.SetInput("wallShadowsEnabled", wallShadowsEnabled ? 1 : 0);
             program.SetInputVector3("sunDir", lighting.SunDir.X, lighting.SunDir.Y, lighting.SunDir.Z);
             program.SetInputVector3("sunColor", lighting.SunColor.X, lighting.SunColor.Y, lighting.SunColor.Z);
             program.SetInputVector3("skyAmbient", lighting.SkyAmbient.X, lighting.SkyAmbient.Y, lighting.SkyAmbient.Z);
@@ -360,6 +505,11 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
     public void SetLayerTextureSize(int width, int height)
     {
         program.SetInputVector2("layerTexSize", (float)width, (float)height);
+    }
+
+    public void SetReliefActive(bool active)
+    {
+        program.SetInput("reliefActive", active ? 1 : 0);
     }
 
     public void Dispose()
@@ -388,6 +538,7 @@ internal sealed class ExperimentalBillboardShader : IDisposable
 
         string frag = ExperimentalShaderBuilder.FragmentHeader(state) + """
         uniform sampler2DArray texArray;
+        uniform sampler2D wallOcclusionMap;
         uniform vec2 layerTexSize;
         uniform int filterMode;
         uniform int lightingMode;
@@ -400,6 +551,9 @@ internal sealed class ExperimentalBillboardShader : IDisposable
         uniform float fade;
 
         uniform vec3 cameraWorldPos;
+        uniform vec4 wallOccParams;
+        uniform ivec2 wallOccGridSize;
+        uniform int wallShadowsEnabled;
         uniform vec3 sunDir;
         uniform vec3 sunColor;
         uniform vec3 skyAmbient;
@@ -421,17 +575,112 @@ internal sealed class ExperimentalBillboardShader : IDisposable
         in float drawY;
         flat in float varTexLayer;
         flat in float isFloorBillboard;
+        flat in float isEmissiveBillboard;
+        flat in vec2 varBillboardCenterXZ;
+
+        vec3 softCompressLit(vec3 lit)
+        {
+            float peak = max(lit.r, max(lit.g, lit.b));
+            if (peak <= 0.86)
+                return lit;
+            float excess = peak - 0.86;
+            float target = 0.86 + 0.14 * (1.0 - exp(-excess / 0.24));
+            return lit * (target / peak);
+        }
+
+        float traceWallVisibility(vec2 startXZ, vec2 endXZ)
+        {
+            if (wallShadowsEnabled == 0 || wallOccGridSize.x <= 0 || wallOccGridSize.y <= 0)
+                return 1.0;
+
+            vec2 a = (startXZ - wallOccParams.xy) * wallOccParams.z;
+            vec2 b = (endXZ - wallOccParams.xy) * wallOccParams.z;
+            ivec2 cell = ivec2(floor(a));
+            ivec2 endCell = ivec2(floor(b));
+            if (cell == endCell)
+                return 1.0;
+
+            vec2 delta = b - a;
+            ivec2 stepDir = ivec2(delta.x >= 0.0 ? 1 : -1, delta.y >= 0.0 ? 1 : -1);
+            vec2 absDelta = abs(delta);
+            vec2 tDelta = vec2(
+                absDelta.x > 1e-5 ? 1.0 / absDelta.x : 1e30,
+                absDelta.y > 1e-5 ? 1.0 / absDelta.y : 1e30);
+            vec2 nextBoundary = vec2(
+                stepDir.x > 0 ? float(cell.x + 1) : float(cell.x),
+                stepDir.y > 0 ? float(cell.y + 1) : float(cell.y));
+            vec2 tMax = vec2(
+                absDelta.x > 1e-5 ? (nextBoundary.x - a.x) / delta.x : 1e30,
+                absDelta.y > 1e-5 ? (nextBoundary.y - a.y) / delta.y : 1e30);
+
+            int maskX = stepDir.x > 0 ? 4 : 8;
+            int maskZ = stepDir.y > 0 ? 2 : 1;
+
+            for (int s = 0; s < 24; ++s)
+            {
+                if (cell == endCell || min(tMax.x, tMax.y) >= 1.0)
+                    return 1.0;
+
+                int bits = 0;
+                if (cell.x >= 0 && cell.x < wallOccGridSize.x && cell.y >= 0 && cell.y < wallOccGridSize.y)
+                    bits = int(texelFetch(wallOcclusionMap, cell, 0).r * 255.0 + 0.5);
+
+                if (abs(tMax.x - tMax.y) < 1e-4)
+                {
+                    if (((bits & maskX) != 0) || ((bits & maskZ) != 0))
+                        return 0.0;
+                    tMax.x += tDelta.x;
+                    cell.x += stepDir.x;
+                }
+                else if (tMax.x < tMax.y)
+                {
+                    if ((bits & maskX) != 0)
+                        return 0.0;
+                    tMax.x += tDelta.x;
+                    cell.x += stepDir.x;
+                }
+                else
+                {
+                    if ((bits & maskZ) != 0)
+                        return 0.0;
+                    tMax.y += tDelta.y;
+                    cell.y += stepDir.y;
+                }
+            }
+            return 1.0;
+        }
+
+        float playerLightVisibility(vec2 startXZ, vec2 lightXZ)
+        {
+            if (wallShadowsEnabled == 0 || wallOccGridSize.x <= 0 || wallOccGridSize.y <= 0)
+                return 1.0;
+
+            float visC = traceWallVisibility(startXZ, lightXZ);
+            vec2 dir = lightXZ - startXZ;
+            float len = length(dir);
+            if (len < 0.15 * wallOccParams.w)
+                return visC;
+
+            vec2 perp = vec2(-dir.y, dir.x) * (0.10 * wallOccParams.w / len);
+            vec2 lp = lightXZ + perp;
+            vec2 lm = lightXZ - perp;
+            float visL = traceWallVisibility(lightXZ, lp) > 0.5 ? traceWallVisibility(startXZ, lp) : visC;
+            float visR = traceWallVisibility(lightXZ, lm) > 0.5 ? traceWallVisibility(startXZ, lm) : visC;
+            return visC * 0.50 + visL * 0.25 + visR * 0.25;
+        }
 
         vec4 samplePremultiplied(vec2 uv, float layer, vec2 uvDx, vec2 uvDy)
         {
-            if (filterMode == 1 || filterMode == 2)
+            // Billboards stay native 1x pixel art in EdgeDirected (filterMode == 0), so apply
+            // anti-aliased SharpBilinear pixel-grid sampling to keep 1-2 px faces/staves razor-crisp.
+            if (filterMode == 0 || filterMode == 1 || filterMode == 2)
             {
                 vec2 p = uv * layerTexSize;
                 vec2 s = p - 0.5;
                 vec2 i = floor(s);
                 vec2 f = s - i;
                 vec2 deriv = abs(uvDx * layerTexSize) + abs(uvDy * layerTexSize);
-                vec2 w = filterMode == 1
+                vec2 w = (filterMode == 0 || filterMode == 1)
                     ? clamp(deriv, vec2(0.0001), vec2(1.0))
                     : mix(vec2(0.0001), vec2(1.0), smoothstep(0.85, 1.15, deriv));
                 vec2 fAdj = clamp((f - 0.5) / w + 0.5, 0.0, 1.0);
@@ -456,6 +705,7 @@ internal sealed class ExperimentalBillboardShader : IDisposable
 
             vec3 straightRgb = clamp(texel.rgb / texel.a, 0.0, 1.0);
             float localGlow = 0.0;
+            bool isSelfLitEmitter = false;
 
             if (lightingMode == 1)
             {
@@ -463,11 +713,15 @@ internal sealed class ExperimentalBillboardShader : IDisposable
             }
             else
             {
-                bool isWarmGlow = (straightRgb.r > 0.91 && straightRgb.b < 0.20 && straightRgb.g <= 0.75)
-                    || (straightRgb.r > 0.95 && straightRgb.g > 0.80 && straightRgb.b < 0.34);
-                bool isMagicGlow = (straightRgb.b > 0.88 && (straightRgb.b - straightRgb.r) > 0.35 && straightRgb.g > 0.50)
-                    || (straightRgb.r > 0.86 && straightRgb.b > 0.86 && (straightRgb.r - straightRgb.g) > 0.34);
-                bool selfLit = isWarmGlow || isMagicGlow;
+                float srcLuma = dot(straightRgb, vec3(0.299, 0.587, 0.114));
+                bool isFireRedOrange = straightRgb.r >= 0.85 && straightRgb.g >= 0.32 && straightRgb.b <= 0.28 && (straightRgb.r - straightRgb.b) >= 0.58;
+                bool isFireHotCore = straightRgb.r >= 0.86 && straightRgb.g >= 0.54 && straightRgb.b <= 0.46 && (straightRgb.r - straightRgb.b) >= 0.44 && srcLuma >= 0.62;
+                bool isWarmGlow = isFireRedOrange || isFireHotCore;
+                bool isMagicCyanBlue = straightRgb.b >= 0.86 && (straightRgb.b - straightRgb.r) >= 0.34 && straightRgb.g >= 0.48 && srcLuma >= 0.43;
+                bool isMagicViolet = straightRgb.r >= 0.84 && straightRgb.b >= 0.84 && (straightRgb.r - straightRgb.g) >= 0.31 && (straightRgb.b - straightRgb.g) >= 0.31 && srcLuma >= 0.43;
+                bool isMagicGlow = isMagicCyanBlue || isMagicViolet;
+                bool selfLit = (isEmissiveBillboard > 0.5) && (isWarmGlow || isMagicGlow);
+                isSelfLitEmitter = selfLit;
 
                 vec3 N = isFloorBillboard > 0.5
                     ? vec3(0.0, 1.0, 0.0)
@@ -477,6 +731,7 @@ internal sealed class ExperimentalBillboardShader : IDisposable
                     ? mix(1.0 - 0.16 * envParams.x, 1.0, clamp(varWorldPos.y / max(0.32 * wallHeight, 0.08), 0.0, 1.0))
                     : 1.0;
 
+                vec2 occStartXZ = isFloorBillboard > 0.5 ? varWorldPos.xz : varBillboardCenterXZ;
                 vec3 hemi = mix(groundAmbient, skyAmbient, 0.5 + 0.5 * N.y);
                 float ndotl = clamp(dot(N, sunDir) * 0.45 + 0.55, 0.0, 1.0);
                 vec3 lit = (hemi + sunColor * ndotl) * baseContact;
@@ -488,11 +743,16 @@ internal sealed class ExperimentalBillboardShader : IDisposable
                     float rP = max(playerLightPosRadius.w, 0.001);
                     if (dP < rP)
                     {
-                        float uP = dP / rP;
-                        float qP = max(0.0, 1.0 - uP * uP);
-                        float falloff = (qP * qP) / (1.0 + 0.11 * dP * dP);
-                        float contrib = playerLightColorIntensity.a * falloff * 0.90;
-                        lit += playerLightColorIntensity.rgb * contrib;
+                        float visP = playerLightVisibility(occStartXZ, playerLightPosRadius.xz);
+                        if (visP > 0.001)
+                        {
+                            float uP = dP / rP;
+                            float qP = max(0.0, 1.0 - uP * uP);
+                            float dEff = max(dP, 0.55 * wallOccParams.w);
+                            float falloff = (qP * qP) / (1.0 + 0.14 * dEff * dEff);
+                            float contrib = playerLightColorIntensity.a * falloff * 0.74 * visP;
+                            lit += playerLightColorIntensity.rgb * contrib;
+                        }
                     }
                 }
 
@@ -508,28 +768,31 @@ internal sealed class ExperimentalBillboardShader : IDisposable
                     float r = max(pr.w, 0.001);
                     if (d < r)
                     {
+                        float visL = traceWallVisibility(occStartXZ, pr.xz);
+                        if (visL <= 0.001)
+                            continue;
                         vec3 L = toL / max(d, 0.0001);
                         float nL = max(0.38, dot(N, L) * 0.62 + 0.38);
                         float u = d / r;
                         float q = max(0.0, 1.0 - u * u);
                         float falloff = (q * q) / (1.0 + 0.22 * d * d);
-                        float contrib = ci.a * falloff * nL;
+                        float contrib = ci.a * falloff * nL * visL;
                         pointAccum += ci.rgb * contrib;
                         localGlow += contrib;
                     }
                 }
                 lit += pointAccum / (vec3(1.0) + pointAccum * 0.65);
 
-                vec3 baseColor = straightRgb * lit;
+                vec3 baseColor = straightRgb * softCompressLit(lit);
+                float luma = dot(baseColor, vec3(0.299, 0.587, 0.114));
+                vec3 grade = mix(shadowTint, highlightTint, smoothstep(0.12, 0.82, clamp(luma, 0.0, 1.0)));
+                vec3 graded = clamp(mix(baseColor, baseColor * grade, envParams.y), 0.0, 1.0);
                 if (selfLit)
                 {
-                    baseColor = max(baseColor, straightRgb * 1.06);
+                    graded = max(graded, straightRgb * 1.60);
                     localGlow = max(localGlow, 0.85);
                 }
 
-                float luma = dot(baseColor, vec3(0.299, 0.587, 0.114));
-                vec3 grade = mix(shadowTint, highlightTint, smoothstep(0.12, 0.82, clamp(luma, 0.0, 1.0)));
-                vec3 graded = mix(baseColor, baseColor * grade, envParams.y);
                 outColor = vec4(max(vec3(0.0), graded), 1.0);
             }
 
@@ -572,6 +835,8 @@ internal sealed class ExperimentalBillboardShader : IDisposable
                         fogFactor = mix(fogFactor, distantFog, fogFadeRange.z);
                     }
                     fogFactor *= 1.0 - min(0.45, localGlow * envParams.w);
+                    if (isSelfLitEmitter)
+                        fogFactor *= 0.22;
                     outColor.rgb = mix(outColor.rgb, fogColor.rgb, fogFactor);
                     outColor.a = originalAlpha;
                 }
@@ -602,14 +867,18 @@ internal sealed class ExperimentalBillboardShader : IDisposable
         out float drawY;
         flat out float varTexLayer;
         flat out float isFloorBillboard;
+        flat out float isEmissiveBillboard;
+        flat out vec2 varBillboardCenterXZ;
 
         void main()
         {
+            uint isFloor = instOrientation & 1u;
+            uint isEmissive = (instOrientation >> 1u) & 1u;
             vec2 offset;
             offset.x = unitCorner.x * instSize.x;
             vec2 uv;
             vec4 localPos = mvMat * vec4(instCenter, 1.0);
-            if (instOrientation == 0u)
+            if (isFloor == 0u)
             {
                 offset.y = -unitCorner.y * instSize.y;
                 uv = vec2((unitCorner.x + 0.5) * instUvScale.x, unitCorner.y * instUvScale.y);
@@ -624,7 +893,9 @@ internal sealed class ExperimentalBillboardShader : IDisposable
             }
             varUv = uv;
             varTexLayer = instTexLayer;
-            isFloorBillboard = instOrientation != 0u ? 1.0 : 0.0;
+            isFloorBillboard = isFloor != 0u ? 1.0 : 0.0;
+            isEmissiveBillboard = isEmissive != 0u ? 1.0 : 0.0;
+            varBillboardCenterXZ = instCenter.xz;
             // localPos = R * (worldPos - cameraWorldPos) with orthogonal R => worldPos = camera + localPos * R.
             varWorldPos = cameraWorldPos + (localPos.xyz * mat3(mvMat));
             gl_Position = projMat * localPos;
@@ -648,6 +919,8 @@ internal sealed class ExperimentalBillboardShader : IDisposable
     public void BindAndApply(
         Experimental3DState data,
         in FrameLightingUniforms lighting,
+        SceneLightingEngine engine,
+        bool wallShadowsEnabled,
         float camX, float camY, float camZ)
     {
         program.Use();
@@ -655,6 +928,7 @@ internal sealed class ExperimentalBillboardShader : IDisposable
         program.SetInputMatrix("projMat", state.CurrentProjectionMatrix.ToArray(), true);
         program.SetInputVector2("fogDepth", state.FogDepth3D.Scale, state.FogDepth3D.Offset);
         program.SetInput("texArray", 0);
+        program.SetInput("wallOcclusionMap", 2);
         program.SetInput("filterMode", (int)data.FilterMode);
         program.SetInput("lightingMode", (int)data.LightingMode);
         program.SetInput("light", data.Light);
@@ -673,6 +947,11 @@ internal sealed class ExperimentalBillboardShader : IDisposable
 
         if (data.LightingMode == Lighting3DMode.Atmospheric)
         {
+            var occParams = engine.WallOcclusionParams;
+            var occSize = engine.WallOcclusionSize;
+            program.SetInputVector4("wallOccParams", occParams.X, occParams.Y, occParams.Z, occParams.W);
+            program.SetInputVector2("wallOccGridSize", occSize.Width, occSize.Height);
+            program.SetInput("wallShadowsEnabled", wallShadowsEnabled ? 1 : 0);
             program.SetInput("wallHeight", Math.Max(0.25f, data.Environment.WallHeight));
             program.SetInputVector3("sunDir", lighting.SunDir.X, lighting.SunDir.Y, lighting.SunDir.Z);
             program.SetInputVector3("sunColor", lighting.SunColor.X, lighting.SunColor.Y, lighting.SunColor.Z);
@@ -723,7 +1002,10 @@ internal sealed class ExperimentalCompositeShader : IDisposable
     {
         string frag = ExperimentalShaderBuilder.FragmentHeader(state) + """
         uniform sampler2D sceneColor;
+        uniform sampler2D bloomTex;
         uniform int lightingMode;
+        uniform int bloomEnabled;
+        uniform float bloomIntensity;
         in vec2 varTexCoord;
 
         float bayer4x4(ivec2 p)
@@ -751,12 +1033,19 @@ internal sealed class ExperimentalCompositeShader : IDisposable
             float peak = max(c.r, max(c.g, c.b));
             if (peak > 1.0)
             {
-                // Preserve <= 1.0 sky/mountains untouched while smoothly compressing HDR point-light peaks.
+                // Preserve <= 1.0 sky/mountains/surfaces untouched while smoothly compressing HDR emitter cores.
                 float excess = peak - 1.0;
                 c /= peak;
                 c = mix(c, vec3(1.0), 0.35 * (1.0 - exp(-excess * 0.85)));
             }
             c = clamp(c, 0.0, 1.0);
+
+            if (bloomEnabled != 0)
+            {
+                vec3 bloom = max(vec3(0.0), textureLod(bloomTex, varTexCoord, 0.0).rgb) * bloomIntensity;
+                c = clamp(c + bloom * (vec3(1.0) - c * 0.35), 0.0, 1.0);
+                peak = max(peak, max(c.r, max(c.g, c.b)));
+            }
 
             if (peak > 0.003)
             {
@@ -782,11 +1071,14 @@ internal sealed class ExperimentalCompositeShader : IDisposable
         program = ExperimentalShaderBuilder.Build(state, frag, vert, []);
     }
 
-    public void Bind(Lighting3DMode lightingMode)
+    public void Bind(Lighting3DMode lightingMode, bool bloomEnabled = false, float bloomIntensity = 0.38f)
     {
         program.Use();
         program.SetInput("sceneColor", 0);
+        program.SetInput("bloomTex", 1);
         program.SetInput("lightingMode", (int)lightingMode);
+        program.SetInput("bloomEnabled", bloomEnabled ? 1 : 0);
+        program.SetInput("bloomIntensity", bloomIntensity);
     }
 
     public void Dispose()

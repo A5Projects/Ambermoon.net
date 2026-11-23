@@ -55,6 +55,8 @@ internal sealed class SceneLightingEngine : IDisposable
     readonly Dictionary<ISurface3D, StaticSceneLight> latchedWallLights = new();
     readonly HashSet<ISurface3D> liveSurfaceScratch = new();
     readonly List<ISurface3D> staleSurfaceScratch = new();
+    readonly HashSet<ISurface3D> emissiveBillboards = new();
+    readonly HashSet<ISurface3D> nextEmissiveBillboards = new();
     readonly List<(StaticSceneLight Light, float DistSq)> candidateLights = new(64);
     readonly float[] pointPosRadius = new float[MaxShaderPointLights * 4];
     readonly float[] pointColorIntensity = new float[MaxShaderPointLights * 4];
@@ -69,6 +71,18 @@ internal sealed class SceneLightingEngine : IDisposable
     float aoInvSpanX = 1.0f;
     float aoInvSpanZ = 1.0f;
     bool aoValid;
+
+    uint wallOcclusionTex;
+    int occWidth;
+    int occHeight;
+    int occAllocatedWidth;
+    int occAllocatedHeight;
+    float occOriginX;
+    float occOriginZ;
+    float occBlockSize = 1.0f;
+    float occInvBlockSize = 1.0f;
+    bool occValid;
+    byte[] wallOcclusionData = [];
 
     byte[] northAo = [];
     byte[] southAo = [];
@@ -91,6 +105,12 @@ internal sealed class SceneLightingEngine : IDisposable
     public Vector4 AoMapBounds => new(aoMinX, aoMinZ, aoInvSpanX, aoInvSpanZ);
     public Size AoMapSize => new(aoWidth, aoHeight);
     public int AoRebuilds { get; private set; }
+    public uint WallOcclusionTextureId => wallOcclusionTex;
+    public Vector4 WallOcclusionParams => new(occOriginX, occOriginZ, occInvBlockSize, occBlockSize);
+    public Size WallOcclusionSize => new(occWidth, occHeight);
+    public int WallOcclusionRebuilds { get; private set; }
+    public IReadOnlySet<ISurface3D> EmissiveBillboards => emissiveBillboards;
+    public int EmissiveSetVersion { get; private set; }
     public int ExtractedBillboardLights => billboardLights.Count;
     public int ExtractedWallLights => wallLights.Count;
     public int ActivePointLightCount { get; private set; }
@@ -115,6 +135,22 @@ internal sealed class SceneLightingEngine : IDisposable
         }
         aoAllocatedWidth = 1;
         aoAllocatedHeight = 1;
+
+        wallOcclusionTex = gl.GenTexture();
+        gl.BindTexture(TextureTarget.Texture2D, wallOcclusionTex);
+        gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+        gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        byte[] emptyOcc = [0];
+        unsafe
+        {
+            fixed (byte* ptr = emptyOcc)
+                gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.R8, 1, 1, 0, PixelFormat.Red, PixelType.UnsignedByte, ptr);
+        }
+        occAllocatedWidth = 1;
+        occAllocatedHeight = 1;
+
         gl.BindTexture(TextureTarget.Texture2D, 0);
         Texture.InvalidateActiveTexture();
     }
@@ -171,6 +207,18 @@ internal sealed class SceneLightingEngine : IDisposable
             lastDynamicShadowHash = shadowHash;
         }
 
+        float desiredOccBlock = Math.Max(0.25f, env.BlockSize);
+        int desiredOccW = Math.Clamp(env.MapWidth, 1, 128);
+        int desiredOccH = Math.Clamp(env.MapHeight, 1, 128);
+        float desiredOccOriginZ = -env.MapHeight * desiredOccBlock;
+        if (wallsChanged || !occValid
+            || desiredOccW != occWidth || desiredOccH != occHeight
+            || MathF.Abs(desiredOccBlock - occBlockSize) > 1e-4f
+            || MathF.Abs(desiredOccOriginZ - occOriginZ) > 1e-4f)
+        {
+            RebuildWallOcclusionMap(wallBatch.ActiveSurfaces, env);
+        }
+
         if (wallsChanged || bbChanged || epochChanged ||
             env.Kind != lastLightEnvKind || MathF.Abs(env.DaylightFactor - lastLightDaylight) > 0.20f)
         {
@@ -193,6 +241,100 @@ internal sealed class SceneLightingEngine : IDisposable
         gl.ActiveTexture(GLEnum.Texture0 + textureUnit);
         gl.BindTexture(TextureTarget.Texture2D, aoShadowTex);
         Texture.InvalidateActiveTexture();
+    }
+
+    public void BindWallOcclusionMap(int textureUnit = 2)
+    {
+        var gl = state.Gl;
+        gl.ActiveTexture(GLEnum.Texture0 + textureUnit);
+        gl.BindTexture(TextureTarget.Texture2D, wallOcclusionTex);
+        Texture.InvalidateActiveTexture();
+    }
+
+    void RebuildWallOcclusionMap(IReadOnlyList<ISurface3D> wallSurfaces, in Scene3DEnvironment env)
+    {
+        occBlockSize = Math.Max(0.25f, env.BlockSize);
+        occInvBlockSize = 1.0f / occBlockSize;
+        occWidth = Math.Clamp(env.MapWidth, 1, 128);
+        occHeight = Math.Clamp(env.MapHeight, 1, 128);
+        occOriginX = 0.0f;
+        occOriginZ = -env.MapHeight * occBlockSize;
+
+        int count = occWidth * occHeight;
+        if (wallOcclusionData.Length < count)
+            wallOcclusionData = new byte[count];
+        Array.Clear(wallOcclusionData, 0, count);
+
+        void SetBit(int x, int z, byte bit)
+        {
+            if ((uint)x < (uint)occWidth && (uint)z < (uint)occHeight)
+                wallOcclusionData[z * occWidth + x] |= bit;
+        }
+
+        for (int i = 0; i < wallSurfaces.Count; i++)
+        {
+            var wall = wallSurfaces[i];
+            if (!wall.Visible || wall.Type != SurfaceType.Wall || wall.Alpha)
+                continue;
+
+            ChunkedSurfaceBatch.GetWallSegment(wall, out float e0x, out float e0z, out float e1x, out float e1z, out float nx, out float nz);
+            float cellX = 0.5f * (e0x + e1x) - 0.1f * nx * occBlockSize;
+            float cellZ = 0.5f * (e0z + e1z) - 0.1f * nz * occBlockSize;
+            int gx = (int)MathF.Floor((cellX - occOriginX) * occInvBlockSize);
+            int gz = (int)MathF.Floor((cellZ - occOriginZ) * occInvBlockSize);
+
+            switch (wall.WallOrientation)
+            {
+                case WallOrientation.Normal:
+                    // -Z face: bit 1 (-Z) on (gx, gz) AND bit 2 (+Z) on (gx, gz - 1)
+                    SetBit(gx, gz, 1);
+                    SetBit(gx, gz - 1, 2);
+                    break;
+                case WallOrientation.Rotated180:
+                    // +Z face: bit 2 (+Z) on (gx, gz) AND bit 1 (-Z) on (gx, gz + 1)
+                    SetBit(gx, gz, 2);
+                    SetBit(gx, gz + 1, 1);
+                    break;
+                case WallOrientation.Rotated90:
+                    // +X face: bit 4 (+X) on (gx, gz) AND bit 8 (-X) on (gx + 1, gz)
+                    SetBit(gx, gz, 4);
+                    SetBit(gx + 1, gz, 8);
+                    break;
+                case WallOrientation.Rotated270:
+                    // -X face: bit 8 (-X) on (gx, gz) AND bit 4 (+X) on (gx - 1, gz)
+                    SetBit(gx, gz, 8);
+                    SetBit(gx - 1, gz, 4);
+                    break;
+            }
+        }
+
+        var gl = state.Gl;
+        gl.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
+        gl.ActiveTexture(GLEnum.Texture0);
+        gl.BindTexture(TextureTarget.Texture2D, wallOcclusionTex);
+        unsafe
+        {
+            fixed (byte* ptr = wallOcclusionData)
+            {
+                if (occAllocatedWidth == occWidth && occAllocatedHeight == occHeight)
+                {
+                    gl.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0,
+                        (uint)occWidth, (uint)occHeight, PixelFormat.Red, PixelType.UnsignedByte, ptr);
+                }
+                else
+                {
+                    gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.R8,
+                        (uint)occWidth, (uint)occHeight, 0, PixelFormat.Red, PixelType.UnsignedByte, ptr);
+                    occAllocatedWidth = occWidth;
+                    occAllocatedHeight = occHeight;
+                }
+            }
+        }
+        gl.BindTexture(TextureTarget.Texture2D, 0);
+        Texture.InvalidateActiveTexture();
+
+        occValid = true;
+        WallOcclusionRebuilds++;
     }
 
     void RebuildAoShadowMap(
@@ -469,6 +611,7 @@ internal sealed class SceneLightingEngine : IDisposable
         var bbSurfaces = billboardBatch.ActiveSurfaces;
         var bbKeys = billboardBatch.ActiveKeys;
         liveSurfaceScratch.Clear();
+        nextEmissiveBillboards.Clear();
         for (int i = 0; i < bbSurfaces.Count; i++)
         {
             var surf = bbSurfaces[i];
@@ -562,15 +705,37 @@ internal sealed class SceneLightingEngine : IDisposable
                     latchedBillboardLights[surf] = light;
                 }
                 billboardLights.Add(light);
+                nextEmissiveBillboards.Add(surf);
             }
             else if (surf.FrameCount > 1 && latchedBillboardLights.TryGetValue(surf, out var latched))
             {
                 var kept = latched with { X = surf.X, Z = surf.Z };
                 latchedBillboardLights[surf] = kept;
                 billboardLights.Add(kept);
+                nextEmissiveBillboards.Add(surf);
             }
         }
         PruneLatched(latchedBillboardLights);
+
+        bool emissiveChanged = nextEmissiveBillboards.Count != emissiveBillboards.Count;
+        if (!emissiveChanged)
+        {
+            foreach (var surf in nextEmissiveBillboards)
+            {
+                if (!emissiveBillboards.Contains(surf))
+                {
+                    emissiveChanged = true;
+                    break;
+                }
+            }
+        }
+        if (emissiveChanged)
+        {
+            emissiveBillboards.Clear();
+            foreach (var surf in nextEmissiveBillboards)
+                emissiveBillboards.Add(surf);
+            EmissiveSetVersion++;
+        }
 
         // Animated wall sconces and compact glowing night windows/lanterns (never earthy stone/cave/wood walls).
         var wallSurfaces = wallBatch.ActiveSurfaces;
@@ -777,7 +942,7 @@ internal sealed class SceneLightingEngine : IDisposable
                 float playerR = (2.4f + 1.35f * env.LightSpellLevel) * block;
                 float playerI = 0.54f + 0.10f * Math.Min(env.LightSpellLevel, 3u);
                 playerPosRadius = new Vector4(cameraWorldPos.X, cameraWorldPos.Y + 0.05f * wallH, cameraWorldPos.Z, playerR);
-                playerColorIntensity = new Vector4(1.32f, 0.92f, 0.52f, playerI);
+                playerColorIntensity = new Vector4(1.14f, 0.94f, 0.72f, playerI);
 
                 shadowTint = new Vector3(0.88f, 0.93f, 1.09f);
                 highlightTint = new Vector3(1.09f, 0.98f, 0.88f);
@@ -850,24 +1015,25 @@ internal sealed class SceneLightingEngine : IDisposable
                 }) * block;
                 float playerI = (lightLevel switch
                 {
-                    >= 3 => 1.22f,
-                    2 => 1.04f,
-                    1 => 0.78f,
-                    _ => 0.58f,
+                    >= 3 => 0.96f,
+                    2 => 0.82f,
+                    1 => 0.66f,
+                    _ => 0.48f,
                 }) * lumScale * breath;
                 Vector3 playerRgb = lightLevel switch
                 {
-                    >= 3 => new Vector3(1.14f, 1.08f, 0.95f),
-                    2 => new Vector3(1.18f, 1.02f, 0.78f),
-                    _ => new Vector3(1.22f, 0.92f, 0.58f),
+                    >= 3 => new Vector3(1.04f, 1.01f, 0.95f),
+                    2 => new Vector3(1.06f, 0.98f, 0.86f),
+                    1 => new Vector3(1.08f, 0.94f, 0.76f),
+                    _ => new Vector3(1.06f, 0.94f, 0.78f),
                 };
                 playerPosRadius = new Vector4(cameraWorldPos.X, cameraWorldPos.Y + 0.05f * wallH, cameraWorldPos.Z, playerR);
                 playerColorIntensity = new Vector4(playerRgb, playerI);
 
-                shadowTint = new Vector3(0.89f, 0.93f, 1.07f);
-                highlightTint = new Vector3(1.08f, 1.00f, 0.90f);
+                shadowTint = new Vector3(0.93f, 0.95f, 1.04f);
+                highlightTint = new Vector3(1.03f, 1.00f, 0.96f);
                 aoStrength = 0.62f;
-                splitStrength = 0.52f;
+                splitStrength = 0.34f;
                 fogHeightFalloff = 0.25f;
                 emissiveFogResist = 0.45f;
                 fogExpScale = 1.0f;
@@ -900,10 +1066,17 @@ internal sealed class SceneLightingEngine : IDisposable
         disposed = true;
         latchedBillboardLights.Clear();
         latchedWallLights.Clear();
+        emissiveBillboards.Clear();
+        nextEmissiveBillboards.Clear();
         if (aoShadowTex != 0)
         {
             state.Gl.DeleteTexture(aoShadowTex);
             aoShadowTex = 0;
+        }
+        if (wallOcclusionTex != 0)
+        {
+            state.Gl.DeleteTexture(wallOcclusionTex);
+            wallOcclusionTex = 0;
         }
     }
 }

@@ -10,7 +10,7 @@ using Data;
 using Render;
 using Texture = Ambermoon.Renderer.OpenGL.Texture;
 
-internal readonly record struct TextureBucketKey(int LayerWidth, int LayerHeight, bool WrapRepeat);
+internal readonly record struct TextureBucketKey(int LayerWidth, int LayerHeight, bool WrapRepeat, bool HasRelief);
 
 internal readonly record struct TextureLayerKey(
     uint AtlasGlId,
@@ -63,6 +63,8 @@ internal sealed class TextureArrayBucket : IDisposable
 
     public TextureBucketKey Key { get; }
     public uint TextureId { get; private set; }
+    public uint ReliefTextureId { get; private set; }
+    public bool HasRelief => Key.HasRelief && ReliefTextureId != 0;
     public int Width => Key.LayerWidth;
     public int Height => Key.LayerHeight;
     public int Capacity { get; private set; }
@@ -80,12 +82,15 @@ internal sealed class TextureArrayBucket : IDisposable
         Capacity = initialCapacity;
 
         TextureId = AllocateArrayTexture(Capacity);
+        if (key.HasRelief)
+            ReliefTextureId = AllocateArrayTexture(Capacity);
     }
 
     uint AllocateArrayTexture(int layers)
     {
         var gl = state.Gl;
         uint id = gl.GenTexture();
+        gl.ActiveTexture(GLEnum.Texture0);
         gl.BindTexture(TextureTarget.Texture2DArray, id);
 
         int w = Key.LayerWidth;
@@ -180,15 +185,12 @@ internal sealed class TextureArrayBucket : IDisposable
         return bestSlot;
     }
 
-    void Grow(int newCapacity, uint copyReadFbo)
+    void CopyArrayTexture(uint oldTex, uint newTex, int oldUsed, uint copyReadFbo)
     {
         var gl = state.Gl;
-        uint oldTex = TextureId;
-        int oldUsed = slotKeys.Count;
-        uint newTex = AllocateArrayTexture(newCapacity);
-
         gl.GetInteger(GLEnum.ReadFramebufferBinding, out int prevReadFbo);
         gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, copyReadFbo);
+        gl.ActiveTexture(GLEnum.Texture0);
         gl.BindTexture(TextureTarget.Texture2DArray, newTex);
 
         int w = Key.LayerWidth;
@@ -210,17 +212,53 @@ internal sealed class TextureArrayBucket : IDisposable
             FramebufferAttachment.ColorAttachment0, 0, 0, 0);
         gl.BindFramebuffer(FramebufferTarget.ReadFramebuffer, (uint)prevReadFbo);
         gl.BindTexture(TextureTarget.Texture2DArray, 0);
-        gl.DeleteTexture(oldTex);
+    }
 
+    void Grow(int newCapacity, uint copyReadFbo)
+    {
+        var gl = state.Gl;
+        int oldUsed = slotKeys.Count;
+
+        uint oldTex = TextureId;
+        uint newTex = AllocateArrayTexture(newCapacity);
+        CopyArrayTexture(oldTex, newTex, oldUsed, copyReadFbo);
+        gl.DeleteTexture(oldTex);
         TextureId = newTex;
+
+        if (Key.HasRelief && ReliefTextureId != 0)
+        {
+            uint oldRelief = ReliefTextureId;
+            uint newRelief = AllocateArrayTexture(newCapacity);
+            CopyArrayTexture(oldRelief, newRelief, oldUsed, copyReadFbo);
+            gl.DeleteTexture(oldRelief);
+            ReliefTextureId = newRelief;
+        }
+
         Capacity = newCapacity;
     }
 
     public void UploadMipChain(int layerIndex, List<(int Width, int Height, byte[] Rgba)> mipChain)
     {
+        if (disposed || TextureId == 0 || mipChain == null || mipChain.Count == 0)
+            return;
+
+        UploadTextureMipChain(TextureId, layerIndex, mipChain);
+    }
+
+    public void UploadReliefMipChain(int layerIndex, List<(int Width, int Height, byte[] Rgba)> reliefMips)
+    {
+        if (disposed || !HasRelief || reliefMips == null || reliefMips.Count == 0)
+            return;
+
+        UploadTextureMipChain(ReliefTextureId, layerIndex, reliefMips);
+    }
+
+    void UploadTextureMipChain(uint textureId, int layerIndex, List<(int Width, int Height, byte[] Rgba)> mipChain)
+    {
         var gl = state.Gl;
         gl.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
-        gl.BindTexture(TextureTarget.Texture2DArray, TextureId);
+        gl.ActiveTexture(GLEnum.Texture0);
+        gl.BindTexture(TextureTarget.Texture2DArray, textureId);
         unsafe
         {
             for (int level = 0; level < mipChain.Count; level++)
@@ -259,6 +297,14 @@ internal sealed class TextureArrayBucket : IDisposable
         }
     }
 
+    public void BindRelief(int textureUnit = 3)
+    {
+        var gl = state.Gl;
+        gl.ActiveTexture(GLEnum.Texture0 + textureUnit);
+        gl.BindTexture(TextureTarget.Texture2DArray, HasRelief ? ReliefTextureId : 0u);
+        gl.ActiveTexture(GLEnum.Texture0);
+    }
+
     public void Dispose()
     {
         if (disposed)
@@ -268,6 +314,11 @@ internal sealed class TextureArrayBucket : IDisposable
         {
             state.Gl.DeleteTexture(TextureId);
             TextureId = 0;
+        }
+        if (ReliefTextureId != 0)
+        {
+            state.Gl.DeleteTexture(ReliefTextureId);
+            ReliefTextureId = 0;
         }
         slotKeys.Clear();
         slotLastUsedFrame.Clear();
@@ -381,8 +432,14 @@ internal sealed class ExperimentalTextureCache : IDisposable
     }
 
     public static byte GetUpscaleFactor(Texture3DFilterMode filterMode, int srcW, int srcH)
+        => GetUpscaleFactor(filterMode, alphaMode: 0, srcW, srcH);
+
+    public static byte GetUpscaleFactor(Texture3DFilterMode filterMode, byte alphaMode, int srcW, int srcH)
     {
         if (filterMode != Texture3DFilterMode.EdgeDirected)
+            return 1;
+        // Billboards stay native 1x pixel art so 1-2 px NPC faces, cloaks, and barrel staves never melt.
+        if (alphaMode == 3)
             return 1;
         return srcW <= 256 && srcH <= 256 ? (byte)4 : (byte)1;
     }
@@ -416,7 +473,7 @@ internal sealed class ExperimentalTextureCache : IDisposable
             }
         }
 
-        byte upscale = GetUpscaleFactor(filterMode, srcW, srcH);
+        byte upscale = GetUpscaleFactor(filterMode, alphaMode, srcW, srcH);
 
         return new TextureLayerKey(
             atlas.Index,
@@ -464,7 +521,7 @@ internal sealed class ExperimentalTextureCache : IDisposable
         byte[] palReplaceBytes = paletteReplacement?.ColorData;
 
         int bakeCount = pendingKeys.Count;
-        var bakedResults = new (List<(int Width, int Height, byte[] Rgba)> Mips, TextureEmissiveInfo Emissive)[bakeCount];
+        var bakedResults = new (List<(int Width, int Height, byte[] Rgba)> Mips, List<(int Width, int Height, byte[] Rgba)> ReliefMips, TextureEmissiveInfo Emissive)[bakeCount];
 
         if (bakeCount >= 4)
         {
@@ -482,9 +539,10 @@ internal sealed class ExperimentalTextureCache : IDisposable
         for (int i = 0; i < bakeCount; i++)
         {
             var key = pendingKeys[i];
-            var (mipChain, emissive) = bakedResults[i];
+            var (mipChain, reliefMips, emissive) = bakedResults[i];
             var (outW, outH, _) = mipChain[0];
-            var bucketKey = new TextureBucketKey(outW, outH, key.WrapRepeat);
+            bool hasRelief = key.AlphaMode != 3;
+            var bucketKey = new TextureBucketKey(outW, outH, key.WrapRepeat, hasRelief);
             if (!buckets.TryGetValue(bucketKey, out var bucket))
             {
                 bucket = new TextureArrayBucket(state, bucketKey, AppliedAnisotropy);
@@ -499,6 +557,8 @@ internal sealed class ExperimentalTextureCache : IDisposable
             }
 
             bucket.UploadMipChain(layerIndex, mipChain);
+            if (hasRelief && reliefMips != null)
+                bucket.UploadReliefMipChain(layerIndex, reliefMips);
             cache[key] = new ResolvedTextureLayer(bucket, layerIndex, emissive);
             TotalTexturesBaked++;
         }
@@ -525,7 +585,7 @@ internal sealed class ExperimentalTextureCache : IDisposable
         return false;
     }
 
-    static (List<(int Width, int Height, byte[] Rgba)> Mips, TextureEmissiveInfo Emissive) BakeLayer(
+    static (List<(int Width, int Height, byte[] Rgba)> Mips, List<(int Width, int Height, byte[] Rgba)> ReliefMips, TextureEmissiveInfo Emissive) BakeLayer(
         TextureLayerKey key,
         AtlasSnapshot atlas,
         PaletteSnapshot palette,
@@ -637,7 +697,12 @@ internal sealed class ExperimentalTextureCache : IDisposable
             outH = srcH;
         }
 
-        return (EdgeDirectedUpscaler.GeneratePremultipliedMipChain(mip0, outW, outH, hasTransparency), emissive);
+        var colorMips = EdgeDirectedUpscaler.GeneratePremultipliedMipChain(mip0, outW, outH, hasTransparency);
+        var reliefMips = key.AlphaMode != 3
+            ? EdgeDirectedUpscaler.GenerateReliefMipChain(srcPixels, srcW, srcH, outW, outH, key.WrapRepeat, hasTransparency)
+            : null;
+
+        return (colorMips, reliefMips, emissive);
     }
 
     static TextureEmissiveInfo AnalyzeEmissive(uint[] srcPixels, int w, int h)

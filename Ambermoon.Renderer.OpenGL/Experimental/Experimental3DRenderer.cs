@@ -50,6 +50,7 @@ internal sealed class Experimental3DRenderer : IDisposable
     readonly ExperimentalSurfaceShader surfaceShader;
     readonly ExperimentalBillboardShader billboardShader;
     readonly ExperimentalCompositeShader compositeShader;
+    readonly ExperimentalBloomPass bloomPass;
     readonly long startTimestamp;
     readonly int statsLogInterval;
     uint compositeVao;
@@ -62,20 +63,28 @@ internal sealed class Experimental3DRenderer : IDisposable
     public ulong FramesRendered { get; private set; }
     public Size LastTargetSize { get; private set; } = new(0, 0);
     public bool FrustumCullingEnabled { get; set; } = true;
+    public bool WallShadowsEnabled { get; set; } = true;
+    public bool ReliefEnabled { get; set; } = true;
+    public bool BloomEnabled { get; set; } = true;
     public Experimental3DFrameStats LastFrameStats { get; private set; }
+
+    static bool ParseEnvBoolDefaultTrue(string name)
+    {
+        string value = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrWhiteSpace(value)
+            || (!value.Equals("0", StringComparison.OrdinalIgnoreCase)
+                && !value.Equals("false", StringComparison.OrdinalIgnoreCase));
+    }
 
     public Experimental3DRenderer(State state)
     {
         this.state = state;
         startTimestamp = Stopwatch.GetTimestamp();
 
-        string cullEnv = Environment.GetEnvironmentVariable("AMBERMOON_EXP3D_FRUSTUM_CULLING");
-        if (!string.IsNullOrWhiteSpace(cullEnv)
-            && (cullEnv.Equals("0", StringComparison.OrdinalIgnoreCase)
-                || cullEnv.Equals("false", StringComparison.OrdinalIgnoreCase)))
-        {
-            FrustumCullingEnabled = false;
-        }
+        FrustumCullingEnabled = ParseEnvBoolDefaultTrue("AMBERMOON_EXP3D_FRUSTUM_CULLING");
+        WallShadowsEnabled = ParseEnvBoolDefaultTrue("AMBERMOON_EXP3D_WALL_SHADOWS");
+        ReliefEnabled = ParseEnvBoolDefaultTrue("AMBERMOON_EXP3D_RELIEF");
+        BloomEnabled = ParseEnvBoolDefaultTrue("AMBERMOON_EXP3D_BLOOM");
 
         string statsEnv = Environment.GetEnvironmentVariable("AMBERMOON_EXP3D_STATS_INTERVAL");
         if (int.TryParse(statsEnv, out int parsedInterval) && parsedInterval > 0)
@@ -88,6 +97,7 @@ internal sealed class Experimental3DRenderer : IDisposable
         surfaceShader = new ExperimentalSurfaceShader(state);
         billboardShader = new ExperimentalBillboardShader(state);
         compositeShader = new ExperimentalCompositeShader(state);
+        bloomPass = new ExperimentalBloomPass(state);
         compositeVao = state.Gl.GenVertexArray();
     }
 
@@ -165,20 +175,35 @@ internal sealed class Experimental3DRenderer : IDisposable
         gl.Disable(EnableCap.DepthTest);
 
         bool cullingEnabled = FrustumCullingEnabled;
+        bool wallShadowsEnabled = WallShadowsEnabled;
+        bool reliefEnabled = ReliefEnabled;
+        bool isAtmospheric = Uniforms.LightingMode == Lighting3DMode.Atmospheric;
         Frustum3D frustum = cullingEnabled
             ? Frustum3D.Extract(state.CurrentProjectionMatrix, state.CurrentModelViewMatrix)
             : Frustum3D.AllVisible;
 
-        if (Uniforms.LightingMode == Lighting3DMode.Atmospheric)
+        if (isAtmospheric)
+        {
             Lighting.BindAoShadowMap(1);
+            Lighting.BindWallOcclusionMap(2);
+        }
+
+        void ApplySurfaceBucket(TextureArrayBucket bucket)
+        {
+            surfaceShader.SetLayerTextureSize(bucket.Width, bucket.Height);
+            bool useRelief = isAtmospheric && reliefEnabled && bucket.HasRelief;
+            if (useRelief)
+                bucket.BindRelief(3);
+            surfaceShader.SetReliefActive(useRelief);
+        }
 
         bool drewFloorCeiling = false;
         if (ceilingLayer != null && ceilingLayer.Visible && ceilingTexture != null && palette != null)
         {
             var ctx = MakeContext(ceilingTexture);
-            surfaceShader.BindAndApply(Uniforms, lightingUniforms, Lighting);
+            surfaceShader.BindAndApply(Uniforms, lightingUniforms, Lighting, wallShadowsEnabled);
             Scene.FloorCeilingBatch.Draw(TextureCache, ceilingTexture, palette, Uniforms, ctx, frameIndex, in frustum,
-                bucket => surfaceShader.SetLayerTextureSize(bucket.Width, bucket.Height));
+                ApplySurfaceBucket);
             drewFloorCeiling = true;
         }
 
@@ -188,9 +213,9 @@ internal sealed class Experimental3DRenderer : IDisposable
         if (wallLayer != null && wallLayer.Visible && wallTexture != null && palette != null)
         {
             var ctx = MakeContext(wallTexture);
-            surfaceShader.BindAndApply(Uniforms, lightingUniforms, Lighting);
+            surfaceShader.BindAndApply(Uniforms, lightingUniforms, Lighting, wallShadowsEnabled);
             Scene.WallBatch.Draw(TextureCache, wallTexture, palette, Uniforms, ctx, frameIndex, in frustum,
-                bucket => surfaceShader.SetLayerTextureSize(bucket.Width, bucket.Height));
+                ApplySurfaceBucket);
             drewWalls = true;
         }
 
@@ -200,16 +225,26 @@ internal sealed class Experimental3DRenderer : IDisposable
         if (billboardLayer != null && billboardLayer.Visible && billboardTexture != null && palette != null)
         {
             var ctx = MakeContext(billboardTexture);
-            billboardShader.BindAndApply(Uniforms, lightingUniforms, camPos.X, camPos.Y, camPos.Z);
+            billboardShader.BindAndApply(Uniforms, lightingUniforms, Lighting, wallShadowsEnabled, camPos.X, camPos.Y, camPos.Z);
             Scene.BillboardBatch.Draw(TextureCache, billboardTexture, palette, Uniforms, ctx, frameIndex, in frustum, camPos,
-                bucket => billboardShader.SetLayerTextureSize(bucket.Width, bucket.Height));
+                bucket => billboardShader.SetLayerTextureSize(bucket.Width, bucket.Height),
+                isAtmospheric ? Lighting.EmissiveBillboards : null,
+                isAtmospheric ? Lighting.EmissiveSetVersion : 0);
             drewBillboards = true;
         }
 
+        gl.ActiveTexture(GLEnum.Texture3);
+        gl.BindTexture(TextureTarget.Texture2DArray, 0);
+        gl.ActiveTexture(GLEnum.Texture2);
+        gl.BindTexture(TextureTarget.Texture2D, 0);
         gl.ActiveTexture(GLEnum.Texture1);
         gl.BindTexture(TextureTarget.Texture2D, 0);
         gl.ActiveTexture(GLEnum.Texture0);
         gl.BindTexture(TextureTarget.Texture2DArray, 0);
+
+        bool runBloom = isAtmospheric && BloomEnabled && bloomPass.IsAvailable && Uniforms.Light >= 0.01f;
+        if (runBloom)
+            bloomPass.Execute(sceneTarget, viewport.Width, viewport.Height, mapViewArea);
 
         // Composite the completed offscreen 3D scene back to the destination framebuffer
         // (either effectFrameBuffer or default FBO 0) so 2D/UI/GraphicFilter/Effects proceed identically.
@@ -229,11 +264,15 @@ internal sealed class Experimental3DRenderer : IDisposable
         gl.Disable(EnableCap.Blend);
         gl.DepthMask(false);
 
-        compositeShader.Bind(Uniforms.LightingMode);
+        compositeShader.Bind(Uniforms.LightingMode, runBloom, 0.38f);
+        if (runBloom)
+            bloomPass.BindBloomTexture(1);
         sceneTarget.BindAsTexture();
         gl.BindVertexArray(compositeVao);
         gl.DrawArrays(PrimitiveType.Triangles, 0, 3);
         gl.BindVertexArray(0);
+        gl.ActiveTexture(GLEnum.Texture1);
+        gl.BindTexture(TextureTarget.Texture2D, 0);
         gl.ActiveTexture(GLEnum.Texture0);
         gl.BindTexture(TextureTarget.Texture2D, 0);
 
@@ -294,6 +333,7 @@ internal sealed class Experimental3DRenderer : IDisposable
         surfaceShader.Dispose();
         billboardShader.Dispose();
         compositeShader.Dispose();
+        bloomPass.Dispose();
         if (compositeVao != 0)
         {
             state.Gl.DeleteVertexArray(compositeVao);

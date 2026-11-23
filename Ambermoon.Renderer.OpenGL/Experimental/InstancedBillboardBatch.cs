@@ -157,6 +157,8 @@ internal sealed class InstancedBillboardBatch : IDisposable
     Frustum3D lastUploadFrustum;
     Vector3 lastUploadCameraPos;
     int lastUploadContentVersion;
+    int lastUploadEmissiveVersion;
+    bool lastUploadHadEmissives;
 
     bool disposed;
 
@@ -707,7 +709,9 @@ internal sealed class InstancedBillboardBatch : IDisposable
         ulong frameIndex,
         in Frustum3D frustum,
         Vector3 cameraWorldPos,
-        Action<TextureArrayBucket> applyBucketUniforms)
+        Action<TextureArrayBucket> applyBucketUniforms,
+        IReadOnlySet<ISurface3D> emissiveBillboards = null,
+        int emissiveSetVersion = 0)
     {
         if (disposed)
             return;
@@ -728,18 +732,23 @@ internal sealed class InstancedBillboardBatch : IDisposable
         TouchActiveLayers(frameIndex);
 
         var gl = state.Gl;
+        bool hasEmissives = emissiveBillboards != null;
         bool needReupload = !hasUploadedState
             || lastUploadContentVersion != ContentVersion
             || lastUploadCameraPos != cameraWorldPos
+            || lastUploadEmissiveVersion != emissiveSetVersion
+            || lastUploadHadEmissives != hasEmissives
             || !lastUploadFrustum.Equals(in frustum);
 
         if (needReupload)
         {
-            CullSortAndUpload(gl, in frustum, cameraWorldPos);
+            CullSortAndUpload(gl, in frustum, cameraWorldPos, emissiveBillboards);
             hasUploadedState = true;
             lastUploadFrustum = frustum;
             lastUploadCameraPos = cameraWorldPos;
             lastUploadContentVersion = ContentVersion;
+            lastUploadEmissiveVersion = emissiveSetVersion;
+            lastUploadHadEmissives = hasEmissives;
         }
 
         DrawCalls = drawRanges.Count;
@@ -785,7 +794,7 @@ internal sealed class InstancedBillboardBatch : IDisposable
         gl.BindVertexArray(0);
     }
 
-    void CullSortAndUpload(GL gl, in Frustum3D frustum, Vector3 cameraWorldPos)
+    void CullSortAndUpload(GL gl, in Frustum3D frustum, Vector3 cameraWorldPos, IReadOnlySet<ISurface3D> emissiveBillboards)
     {
         for (int b = 0; b < activeBucketOrder.Count; b++)
             bucketGroups[activeBucketOrder[b]].Clear();
@@ -851,7 +860,13 @@ internal sealed class InstancedBillboardBatch : IDisposable
 
             int baseInstance = outIndex;
             for (int j = 0; j < count; j++)
-                uploadInstances[outIndex++] = slots[group[j].SlotIndex].Instance;
+            {
+                int slotIndex = group[j].SlotIndex;
+                var inst = slots[slotIndex].Instance;
+                if (emissiveBillboards != null && emissiveBillboards.Contains(slots[slotIndex].Surface))
+                    inst.Orientation |= 2u;
+                uploadInstances[outIndex++] = inst;
+            }
 
             drawRanges.Add(new InstancedBucketDrawRange(bucket, baseInstance, count));
         }
@@ -905,6 +920,8 @@ internal sealed class InstancedBillboardBatch : IDisposable
         drawRanges.Clear();
         uploadInstances = [];
         hasUploadedState = false;
+        lastUploadEmissiveVersion = 0;
+        lastUploadHadEmissives = false;
         VisibleBillboards = 0;
         CulledBillboards = 0;
         DrawCalls = 0;
