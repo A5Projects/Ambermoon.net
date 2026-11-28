@@ -214,6 +214,8 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
     TextureCacheContext builtContext;
     ulong builtCacheEpoch;
     uint builtTextureFactor = 1;
+    int builtEmissiveVersion;
+    bool builtHadEmissives;
     bool disposed;
 
     public uint TextureFactor { get; set; } = 1;
@@ -419,15 +421,22 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
         Texture atlas,
         Texture palette,
         Experimental3DState uniforms,
-        in TextureCacheContext context)
+        in TextureCacheContext context,
+        IReadOnlySet<ISurface3D> emissiveSurfaces = null,
+        int emissiveVersion = 0)
     {
         if (disposed)
             return;
+
+        bool hasEmissives = emissiveSurfaces != null && emissiveSurfaces.Count > 0;
+        int effEmissiveVer = hasEmissives ? emissiveVersion : 0;
 
         bool fullRebuild = !hasBuiltContext
             || builtContext != context
             || builtCacheEpoch != textureCache.CacheEpoch
             || builtTextureFactor != TextureFactor
+            || builtEmissiveVersion != effEmissiveVer
+            || builtHadEmissives != hasEmissives
             || allChunksDirty;
 
         if (!fullRebuild && dirtyChunks.Count == 0 && !removedChunkPending)
@@ -469,6 +478,8 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
             builtContext = context;
             builtCacheEpoch = textureCache.CacheEpoch;
             builtTextureFactor = TextureFactor;
+            builtEmissiveVersion = effEmissiveVer;
+            builtHadEmissives = hasEmissives;
             return;
         }
 
@@ -518,11 +529,12 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
         var gl = state.Gl;
         bool vaoBound = false;
         bool anyChunkRebuilt = false;
+        var activeEmissiveSet = hasEmissives ? emissiveSurfaces : null;
 
         for (int d = 0; d < dirtyChunks.Count; d++)
         {
             var chunk = dirtyChunks[d];
-            RebuildChunk(chunk, textureCache, context.HasCeiling, gl, ref vaoBound);
+            RebuildChunk(chunk, textureCache, context.HasCeiling, activeEmissiveSet, gl, ref vaoBound);
             chunk.PendingKeys.Clear();
             chunk.Dirty = false;
             RebuildCount++;
@@ -545,6 +557,8 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
         builtContext = context;
         builtCacheEpoch = textureCache.CacheEpoch;
         builtTextureFactor = TextureFactor;
+        builtEmissiveVersion = effEmissiveVer;
+        builtHadEmissives = hasEmissives;
     }
 
     public void TouchActiveLayers(ulong frameIndex)
@@ -564,7 +578,9 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
         in TextureCacheContext context,
         ulong frameIndex,
         in Frustum3D frustum,
-        Action<TextureArrayBucket> applyBucketUniforms)
+        Action<TextureArrayBucket> applyBucketUniforms,
+        IReadOnlySet<ISurface3D> emissiveSurfaces = null,
+        int emissiveVersion = 0)
     {
         if (disposed)
         {
@@ -575,7 +591,7 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
             return;
         }
 
-        EnsureUploaded(textureCache, atlas, palette, uniforms, context);
+        EnsureUploaded(textureCache, atlas, palette, uniforms, context, emissiveSurfaces, emissiveVersion);
         TouchActiveLayers(frameIndex);
 
         if (chunkList.Count == 0 || QuadCount == 0)
@@ -882,6 +898,7 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
         SurfaceChunk chunk,
         ExperimentalTextureCache textureCache,
         bool hasCeiling,
+        IReadOnlySet<ISurface3D> emissiveSurfaces,
         GL gl,
         ref bool vaoBound)
     {
@@ -935,7 +952,10 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
             }
 
             int baseVertex = vOut;
-            WriteSurfaceQuad(surface, resolved.LayerIndex, ao0, ao1, ao2, ao3, vertices, baseVertex, out var bounds);
+            bool isEmissiveWall = emissiveSurfaces != null
+                && surface.Type == SurfaceType.Wall
+                && emissiveSurfaces.Contains(surface);
+            WriteSurfaceQuad(surface, resolved.LayerIndex, isEmissiveWall, ao0, ao1, ao2, ao3, vertices, baseVertex, out var bounds);
             chunkBounds = chunkBounds.Union(bounds);
 
             if (!bucketIndices.TryGetValue(resolved.Bucket, out var idxList))
@@ -1031,6 +1051,7 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
     static void WriteSurfaceQuad(
         ISurface3D surface,
         int layerIndex,
+        bool isEmissiveWall,
         float ao0, float ao1, float ao2, float ao3,
         SurfaceVertex[] dst,
         int offset,
@@ -1118,11 +1139,14 @@ internal sealed class ChunkedSurfaceBatch : IDisposable
         // bit 0: alpha-cutout enabled (all walls can carry keyed/transparent holes; floor/ceiling are opaque)
         // bit 1: floor surface marker
         // bit 2: ceiling surface marker
+        // bit 3: verified emissive wall surface marker (animated sconce or compact night window)
         uint flags = (surface.Alpha || surface.Type == SurfaceType.Wall) ? 1u : 0u;
         if (surface.Type == SurfaceType.Floor)
             flags |= 2u;
         else if (surface.Type == SurfaceType.Ceiling)
             flags |= 4u;
+        if (isEmissiveWall)
+            flags |= 8u;
         float texLayer = layerIndex;
 
         dst[offset + 0] = new SurfaceVertex

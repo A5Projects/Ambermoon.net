@@ -57,6 +57,8 @@ internal sealed class SceneLightingEngine : IDisposable
     readonly List<ISurface3D> staleSurfaceScratch = new();
     readonly HashSet<ISurface3D> emissiveBillboards = new();
     readonly HashSet<ISurface3D> nextEmissiveBillboards = new();
+    readonly HashSet<ISurface3D> emissiveWalls = new();
+    readonly HashSet<ISurface3D> nextEmissiveWalls = new();
     readonly List<(StaticSceneLight Light, float DistSq)> candidateLights = new(64);
     readonly float[] pointPosRadius = new float[MaxShaderPointLights * 4];
     readonly float[] pointColorIntensity = new float[MaxShaderPointLights * 4];
@@ -111,6 +113,8 @@ internal sealed class SceneLightingEngine : IDisposable
     public int WallOcclusionRebuilds { get; private set; }
     public IReadOnlySet<ISurface3D> EmissiveBillboards => emissiveBillboards;
     public int EmissiveSetVersion { get; private set; }
+    public IReadOnlySet<ISurface3D> EmissiveWalls => emissiveWalls;
+    public int EmissiveWallsVersion { get; private set; }
     public int ExtractedBillboardLights => billboardLights.Count;
     public int ExtractedWallLights => wallLights.Count;
     public int ActivePointLightCount { get; private set; }
@@ -744,6 +748,7 @@ internal sealed class SceneLightingEngine : IDisposable
             || env.Kind == Environment3DKind.OutdoorDawnDusk
             || env.Kind == Environment3DKind.IndoorLit;
         liveSurfaceScratch.Clear();
+        nextEmissiveWalls.Clear();
         for (int i = 0; i < wallSurfaces.Count; i++)
         {
             var wall = wallSurfaces[i];
@@ -785,13 +790,35 @@ internal sealed class SceneLightingEngine : IDisposable
                     latchedWallLights[wall] = light;
                 }
                 wallLights.Add(light);
+                nextEmissiveWalls.Add(wall);
             }
             else if (wall.FrameCount > 1 && latchedWallLights.TryGetValue(wall, out var latched))
             {
                 wallLights.Add(latched);
+                nextEmissiveWalls.Add(wall);
             }
         }
         PruneLatched(latchedWallLights);
+
+        bool emissiveWallsChanged = nextEmissiveWalls.Count != emissiveWalls.Count;
+        if (!emissiveWallsChanged)
+        {
+            foreach (var wall in nextEmissiveWalls)
+            {
+                if (!emissiveWalls.Contains(wall))
+                {
+                    emissiveWallsChanged = true;
+                    break;
+                }
+            }
+        }
+        if (emissiveWallsChanged)
+        {
+            emissiveWalls.Clear();
+            foreach (var wall in nextEmissiveWalls)
+                emissiveWalls.Add(wall);
+            EmissiveWallsVersion++;
+        }
     }
 
     void SelectFrameLights(Vector3 cameraWorldPos, in Scene3DEnvironment env, float elapsedSeconds)
@@ -1068,6 +1095,8 @@ internal sealed class SceneLightingEngine : IDisposable
         latchedWallLights.Clear();
         emissiveBillboards.Clear();
         nextEmissiveBillboards.Clear();
+        emissiveWalls.Clear();
+        nextEmissiveWalls.Clear();
         if (aoShadowTex != 0)
         {
             state.Gl.DeleteTexture(aoShadowTex);

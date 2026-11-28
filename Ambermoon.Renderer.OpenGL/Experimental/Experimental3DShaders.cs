@@ -107,6 +107,7 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         flat in float varTexLayer;
         flat in float isCutout;
         flat in float surfaceKind;
+        flat in float isEmissiveWall;
 
         vec3 softCompressLit(vec3 lit)
         {
@@ -337,9 +338,9 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
                 vec3 grade = mix(shadowTint, highlightTint, smoothstep(0.12, 0.82, clamp(luma, 0.0, 1.0)));
                 vec3 graded = clamp(mix(baseColor, baseColor * grade, envParams.y), 0.0, 1.0);
 
-                // Preserve and softly HDR-boost strictly vivid luminous fire sconces / night windows
-                // without triggering on cave tan, stone, or wood.
-                if (surfaceKind < 0.5 && groundAmbient.g < 0.72 &&
+                // Preserve and softly HDR-boost strictly verified emissive wall sconces / night windows
+                // (gated by isEmissiveWall from SceneLightingEngine so cave rock, stone, and wood never self-glow).
+                if (isEmissiveWall > 0.5 && surfaceKind < 0.5 && groundAmbient.g < 0.72 &&
                     ((texel.r >= 0.88 && texel.g >= 0.33 && texel.g <= 0.78 && texel.b <= 0.26 && (texel.r - texel.b) >= 0.62)
                     || (texel.r >= 0.90 && texel.g >= 0.74 && texel.b <= 0.38 && (texel.r - texel.b) >= 0.50)))
                 {
@@ -386,7 +387,7 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
                     }
                     fogFactor *= 1.0 - min(0.42, localGlow * envParams.w);
                     if (isWallEmitter)
-                        fogFactor *= 0.30;
+                        fogFactor *= mix(0.30, 1.0, smoothstep(0.60, 1.05, normD));
                     outColor.rgb = mix(outColor.rgb, fogColor.rgb, fogFactor);
                     outColor.a = originalAlpha;
                 }
@@ -417,6 +418,7 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
         flat out float varTexLayer;
         flat out float isCutout;
         flat out float surfaceKind;
+        flat out float isEmissiveWall;
 
         void main()
         {
@@ -427,6 +429,7 @@ internal sealed class ExperimentalSurfaceShader : IDisposable
             varTexLayer = texLayer;
             isCutout = (flags & 1u) != 0u ? 1.0 : 0.0;
             surfaceKind = (flags & 2u) != 0u ? 1.0 : ((flags & 4u) != 0u ? 2.0 : 0.0);
+            isEmissiveWall = (flags & 8u) != 0u ? 1.0 : 0.0;
             vec4 viewPosition = mvMat * vec4(position, 1.0);
             gl_Position = projMat * viewPosition;
             dist = dot(fogDepth, viewPosition.zw);
@@ -836,7 +839,7 @@ internal sealed class ExperimentalBillboardShader : IDisposable
                     }
                     fogFactor *= 1.0 - min(0.45, localGlow * envParams.w);
                     if (isSelfLitEmitter)
-                        fogFactor *= 0.22;
+                        fogFactor *= mix(0.22, 1.0, smoothstep(0.65, 1.12, normD));
                     outColor.rgb = mix(outColor.rgb, fogColor.rgb, fogFactor);
                     outColor.a = originalAlpha;
                 }

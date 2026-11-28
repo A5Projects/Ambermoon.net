@@ -145,12 +145,19 @@ internal sealed class Experimental3DRenderer : IDisposable
         TextureCacheContext MakeContext(Texture tex) =>
             new(tex.Index, palette.Index, palReplaceHash, skyKey, skyReplaceRgba, Uniforms.FilterMode, hasCeiling);
 
+        bool isAtmospheric = Uniforms.LightingMode == Lighting3DMode.Atmospheric;
+
         // Upload & analyze Wall + Billboard batches first so AO, blob shadows, and emissive point lights
         // reflect the exact current scene with zero 1-frame lag before drawing Floor/Ceiling.
         if (palette != null)
         {
             if (wallTexture != null)
-                Scene.WallBatch.EnsureUploaded(TextureCache, wallTexture, palette, Uniforms, MakeContext(wallTexture));
+            {
+                Scene.WallBatch.EnsureUploaded(
+                    TextureCache, wallTexture, palette, Uniforms, MakeContext(wallTexture),
+                    isAtmospheric ? Lighting.EmissiveWalls : null,
+                    isAtmospheric ? Lighting.EmissiveWallsVersion : 0);
+            }
             if (billboardTexture != null)
                 Scene.BillboardBatch.EnsureUploaded(TextureCache, billboardTexture, palette, Uniforms, MakeContext(billboardTexture));
             if (ceilingTexture != null)
@@ -162,7 +169,7 @@ internal sealed class Experimental3DRenderer : IDisposable
             : new Vector3(0.0f, 0.35f, 0.0f);
         float elapsedSeconds = (float)(Stopwatch.GetTimestamp() - startTimestamp) / Stopwatch.Frequency;
 
-        FrameLightingUniforms lightingUniforms = Uniforms.LightingMode == Lighting3DMode.Atmospheric
+        FrameLightingUniforms lightingUniforms = isAtmospheric
             ? Lighting.PrepareFrame(Scene.FloorCeilingBatch, Scene.WallBatch, Scene.BillboardBatch,
                 TextureCache, Uniforms, camPos, elapsedSeconds)
             : default;
@@ -177,7 +184,6 @@ internal sealed class Experimental3DRenderer : IDisposable
         bool cullingEnabled = FrustumCullingEnabled;
         bool wallShadowsEnabled = WallShadowsEnabled;
         bool reliefEnabled = ReliefEnabled;
-        bool isAtmospheric = Uniforms.LightingMode == Lighting3DMode.Atmospheric;
         Frustum3D frustum = cullingEnabled
             ? Frustum3D.Extract(state.CurrentProjectionMatrix, state.CurrentModelViewMatrix)
             : Frustum3D.AllVisible;
@@ -215,7 +221,9 @@ internal sealed class Experimental3DRenderer : IDisposable
             var ctx = MakeContext(wallTexture);
             surfaceShader.BindAndApply(Uniforms, lightingUniforms, Lighting, wallShadowsEnabled);
             Scene.WallBatch.Draw(TextureCache, wallTexture, palette, Uniforms, ctx, frameIndex, in frustum,
-                ApplySurfaceBucket);
+                ApplySurfaceBucket,
+                isAtmospheric ? Lighting.EmissiveWalls : null,
+                isAtmospheric ? Lighting.EmissiveWallsVersion : 0);
             drewWalls = true;
         }
 
