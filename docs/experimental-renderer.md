@@ -1,6 +1,6 @@
 # Experimental 3D Renderer & Pacing Changes
 
-Ambermoon Experimental v1.2.0-preview.2+ includes renderer milestones **P0**, **P1**, **P2**, **P3**, **P4**, and **P5**, developed from Immersive Edition v1.2.0 at `5c3cbd00`. [Experimental branch](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) · [Windows preview](https://github.com/A5Projects/Ambermoon.net/releases/tag/experimental-v1.2.0-preview.2).
+Ambermoon Experimental v1.2.0-preview.5 includes renderer milestones **P0**, **P1**, **P2**, **P3**, **P4**, and **P5**, developed from Immersive Edition v1.2.0 at `5c3cbd00`. [Experimental branch](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) · [Windows preview](https://github.com/A5Projects/Ambermoon.net/releases/tag/experimental-v1.2.0-preview.5).
 
 - **Target platform:** Windows desktop (`win-x64`, self-contained .NET 9 / Silk.NET OpenGL).
 - **Compatibility:** Savegame format, 2D maps, UI/HUD, dialogs, inventory, combat, graphic filters (`Smooth` / `Blur` / `CRT`), screen effects (`Sepia` / `Grayscale`), and Original/Advanced balance remain fully compatible with Immersive Edition v1.2.0.
@@ -236,7 +236,7 @@ Goal: refine pixel-art preservation, near-field dungeon lighting balance, solid-
   | `heavy-outdoor-339` (380bb, no fog) | 30 → 38 | 14/17 (3) / 7/17 (10) | 256/380 (124) / 97/380 (283) | 0.28/0.20/0.41/2.51 → **0.31/0.21/0.66/1.58** | 0.808 → **0.294 (-64%)** | 0/0/22 → **0/0/0** (up=22) |
   | `heavy-anim-472` (468w/306bb/16L) | 13 → 17 | 8/13 (5) / 6/13 (7) | 149/306 (157) / 64/306 (242) | 0.47/0.20/2.39/4.39 → **0.29/0.20/0.78/2.41** | 0.843 → **0.433 (-49%)** | 0/0/22 → **0/0/0** (up=22) |
 
-- **P5 (`3840×1600`, `2562×1601` 3D target, RTX 5090):** All 5 deliverables verified (`0` Experimental GL errors; clean `--no-incremental` Release build `0` errors / `0` new warnings; `27/27` Classic + Original `Crisp`/`SharpBilinear` bit-exact `0` diff vs P4; `Light = 0` `#000000` preserved):
+- **P5 (`3840×1600`, `2562×1601` 3D target, RTX 5090):** The development suite passed 55 of 57 checks. Two whole-scene comparisons in the palace and Paladin Guild fell below their expected halo strength. Direct measurements found bloom on the intended emitters in both scenes. Other results (`0` Experimental GL errors; clean `--no-incremental` Release build `0` errors / `0` new warnings; `27/27` Classic + Original `Crisp`/`SharpBilinear` bit-exact `0` diff vs P4; `Light = 0` `#000000` preserved):
   - **D1 (`EdgeDirected` + 1× billboards):** `weinkeller-rogue` center diff vs `SharpBilinear` `2.89 → 0.66 (-77%)`; `weinkeller-barrels` `4.38 → 1.69 (-61%)`.
   - **D2 (Lighting & `selfLit`):** `weinkeller-barrels` `clip>=250` `2.15% → 0.00%`, `neonOrange` `2.59% → 0.00%`; `weinkeller-rogue` false red-cloak `neonRed` `0.284% → 0.000%`; `keller` progression `Torch(56.2) < Lantern(68.5) < LightIII(74.0)` with `LightIII` clipping `9.18% → 0.00%`.
   - **D3 (Wall occlusion):** `paladingilde-emitters` blocks behind-wall bleed (`lumaOn=57.39 < lumaOff=58.79`, `meanDiff=2.46, maxDiff=29`, P4→P5 luma `77.8 → 57.4`); `barons-palace` open hall chandeliers `[16..16]` steady; `keller-torch` zero self-shadow acne.

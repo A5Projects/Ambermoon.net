@@ -4,7 +4,7 @@ Build a clean, self-contained Windows x64 ZIP for a fork edition.
 .EXAMPLE
 ./scripts/Package-WindowsRelease.ps1 -Edition immersive -Tag immersive-v1.2.0 -OutputDirectory ../release-immersive
 .EXAMPLE
-./scripts/Package-WindowsRelease.ps1 -Edition experimental -Tag experimental-v1.2.0-preview.2 -OutputDirectory ../release-experimental
+./scripts/Package-WindowsRelease.ps1 -Edition experimental -Tag experimental-v1.2.0-preview.5 -OutputDirectory ../release-experimental
 .NOTES
 Run from the branch being released. OutputDirectory must not already exist.
 The script does not change installed games, upload assets, or create Git tags.
@@ -159,7 +159,7 @@ $sourceUrl = "https://github.com/A5Projects/Ambermoon.net/tree/$sourceCommit"
 $releaseUrl = 'https://github.com/A5Projects/Ambermoon.net/releases/tag/' + [Uri]::EscapeDataString($Tag)
 $editionHelp = if ($Edition -eq 'experimental') {
 @'
-Ambermoon Experimental is a preview based on Immersive Edition v1.2.0.
+This Windows preview includes P5 of the experimental renderer for Immersive Edition v1.2.0.
 In Options on page 5, select Experimental or Classic to compare the 3D renderers.
 The experimental renderer also offers Edge-directed, Sharp bilinear and Crisp
 texture filtering. Page 4 contains the frame limit. See
