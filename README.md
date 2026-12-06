@@ -7,7 +7,7 @@
 Branch | Version in this fork
 --- | ---
 [`main`](https://github.com/A5Projects/Ambermoon.net/tree/main) — default | **Immersive Edition:** larger exploration views and compact overlays (Albion inspired). <b>Smooth 2D movement! No flickering and shimmering in 3D anymore. Optional 3D Mouse View (= modern First person wasd+mouse controls) in all versions.</b>       3 New Cheats. Original = original balance; Advanced = relaxed balance esp early game. Now with installer (Win),
-[`Experimental`](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) | NEW **Experimental** version, based on Immersive Edition v1.2.0, it previews the dramatic desktop renderer and frame pacing changes (no more 3000FPS). With setup, it installs separately. Savegames remain fully interchangeable! https://github.com/A5Projects/Ambermoon.net/blob/Experimental/docs/experimental-renderer.md  Feedback and bug reports welcome. Wip.
+[`Experimental`](https://github.com/A5Projects/Ambermoon.net/tree/Experimental) | Newer **Experimental** version, based on Immersive Edition v1.2.0, with extensive renderer changes. UPDATE: P5 will be the last version, i fully works. But i'm working on a  full Godot port, instead of polishing the old engine. https://github.com/A5Projects/Ambermoon.net/blob/Experimental/docs/experimental-renderer.md
 [`expanded`](https://github.com/A5Projects/Ambermoon.net/tree/expanded) | OLD **Expanded:** version. Onlys slightly enlarged 3D view, maximized within the original interface, standard Ambermoon.net balance. Optional Mouse View controls ((= modern wasd+mouse controls) in all versions. New Cheats. It does NOT contain the movement smoothing and other changes. Main is the main!
 ### Immersive Edition (main):
 <p float="left">
