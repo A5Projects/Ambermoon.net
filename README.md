@@ -4,7 +4,7 @@
 
 **Ambermoon Immersive Edition v1.2.0** is the current Windows release. [Download and release notes](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.2.0) · [Upstream credits from v1.1.0](docs/immersive-edition-1.1.0.md).
 
-**[Ambermoon Godot Remake](https://github.com/A5Projects/Ambermoon-Godot-Remake)** is a separate project that brings the Advanced campaign to Godot with real-time lighting and optional HD artwork. [Download the v0.2.0 beta for Windows](https://github.com/A5Projects/Ambermoon-Godot-Remake/releases/tag/v0.2.0).
+**[Ambermoon Godot Remake](https://github.com/A5Projects/Ambermoon-Godot-Remake)** is a new, more ambitious, separate project that brings the Advanced campaign to Godot with real-time lighting and optional HD artwork. [Download the v0.2.0 beta for Windows](https://github.com/A5Projects/Ambermoon-Godot-Remake/releases/tag/v0.2.0).
 
 Branch | Version in this fork
 --- | ---
