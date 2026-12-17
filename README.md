@@ -4,6 +4,8 @@
 
 **Ambermoon Immersive Edition v1.2.0** is the current Windows release. [Download and release notes](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.2.0) · [Upstream credits from v1.1.0](docs/immersive-edition-1.1.0.md).
 
+**[Ambermoon Godot Remake](https://github.com/A5Projects/Ambermoon-Godot-Remake)** is a separate project that brings the Advanced campaign to Godot with real-time lighting and optional HD artwork. [Download the v0.2.0 beta for Windows](https://github.com/A5Projects/Ambermoon-Godot-Remake/releases/tag/v0.2.0).
+
 Branch | Version in this fork
 --- | ---
 [`main`](https://github.com/A5Projects/Ambermoon.net/tree/main) — default | **Immersive Edition:** larger exploration views and compact overlays (Albion inspired). <b>Smooth 2D movement! No flickering and shimmering in 3D anymore. Optional 3D Mouse View (= modern First person wasd+mouse controls) in all versions.</b>       3 New Cheats. Original = original balance; Advanced = relaxed balance esp early game. Now with installer (Win),
