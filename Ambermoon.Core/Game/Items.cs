@@ -163,7 +163,8 @@ partial class GameCore
             partyMember.TotalWeight += (uint)amount * item.Weight;
 
         QuestLog?.CheckItem(item, (uint)amount);
-        RememberObtainedItem(item.Index);
+        if (amount > 0)
+            RememberObtainedItem(item.Index);
 
         if (CurrentWindow.Window == Window.Inventory)
             layout.UpdateLayoutButtons();
