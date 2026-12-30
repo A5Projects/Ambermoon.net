@@ -2,7 +2,7 @@
 
 [A5Projects/Ambermoon.net](https://github.com/A5Projects/Ambermoon.net) is a fork of [Pyrdacor/Ambermoon.net](https://github.com/Pyrdacor/Ambermoon.net), based on version 1.15.1 with selected fixes backported from 1.15.2 and later upstream commits. Ambermoon.net and its original game rewrite are the work of Pyrdacor and the upstream contributors.
 
-**Ambermoon Immersive Edition v1.2.0** is the current Windows release. [Download and release notes](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.2.0) · [Upstream credits from v1.1.0](docs/immersive-edition-1.1.0.md).
+**Ambermoon Immersive Edition v1.2.1** is the current Windows release. [Download and release notes](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.2.1) · [Upstream credits from v1.1.0](docs/immersive-edition-1.1.0.md).
 
 **[Ambermoon Godot Remake](https://github.com/A5Projects/Ambermoon-Godot-Remake)** is a new, more ambitious, separate project that brings the Advanced campaign to Godot with real-time lighting and optional HD artwork. [Download the v0.4.0 beta for Windows](https://github.com/A5Projects/Ambermoon-Godot-Remake/releases/tag/v0.4.0).
 
@@ -43,7 +43,7 @@ Transfer saves between builds using the same game-data edition and language. See
 
 Edition | Windows x64 downloads | Release notes
 --- | --- | ---
-**Immersive Edition v1.2.0** — full exploration view; Original balance or relaxed Advanced | [Installer](https://github.com/A5Projects/Ambermoon.net/releases/download/immersive-v1.2.0/Ambermoon-ImmersiveEdition-1.2.0-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/A5Projects/Ambermoon.net/releases/download/immersive-v1.2.0/Ambermoon-ImmersiveEdition-1.2.0-Windows-x64.zip) | [Details and checksums](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.2.0)
+**Immersive Edition v1.2.1** — full exploration view; Original balance or relaxed Advanced | [Installer](https://github.com/A5Projects/Ambermoon.net/releases/download/immersive-v1.2.1/Ambermoon-ImmersiveEdition-1.2.1-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/A5Projects/Ambermoon.net/releases/download/immersive-v1.2.1/Ambermoon-ImmersiveEdition-1.2.1-Windows-x64.zip) | [Details and checksums](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.2.1)
 **Expanded v1.0.1** — enlarged 3D view and standard balance | [ZIP](https://github.com/A5Projects/Ambermoon.net/releases/download/expanded-v1.0.1/Ambermoon.net-Expanded-1.0.1-Windows-x64.zip) | [Details and checksums](https://github.com/A5Projects/Ambermoon.net/releases/tag/expanded-v1.0.1)
 
 The Immersive installer lets you choose the folder and whether to create a Start menu shortcut. To update a portable copy in place, select its current folder. Later installer runs offer that folder again. Updating in place and uninstalling both preserve your saves, settings, and screenshots.
@@ -51,6 +51,8 @@ The Immersive installer lets you choose the folder and whether to create a Start
 For a portable installation, extract the whole ZIP into a fresh writable folder and run `Ambermoon.net.exe`. Both editions include the .NET runtime and Original/Advanced game data. Fork updates are manual. When switching folders, copy `Saves` and `ambermoon.cfg` to carry over your progress and settings. Use the same game-data edition and language. Characters may be overloaded when moving from Immersive Edition to Expanded. See [save transfer](CARRYWEIGHT.txt).
 
 These fork releases are for Windows x64. The downloads and build badges in the upstream documentation below refer to **upstream builds**, which do not include this fork's changes. [Build and packaging instructions](RELEASING.md) are available for contributors.
+
+**Fixed in v1.2.1** Saving after a companion leaves now keeps the selected character and battle positions aligned. Loading repairs duplicate or invalid positions. Giving an item to an NPC no longer crashes if a conversation event has already taken it. Thanks to Pyrdacor for the [formation fix](https://github.com/Pyrdacor/Ambermoon.net/commit/836bbc275f1052b9941f797be2d876240dae7ac5) and [conversation fix](https://github.com/Pyrdacor/Ambermoon.net/commit/08af2e3d290d5dec67fa41199159cf0590d957dd).
 
 **New in v1.2.0** — Optional 3D wall smoothing reduces shimmer as you pass walls. Windows sprint follows Caps Lock or held Shift at 85%. Ctrl+S quicksaves and F7 opens the quest log. Save exchange with upstream 1.16.0 preserves quest flags and companion inventory weights. [Save-transfer details](CARRYWEIGHT.txt).
 
