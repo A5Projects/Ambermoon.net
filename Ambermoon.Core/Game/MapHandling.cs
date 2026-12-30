@@ -1900,6 +1900,13 @@ partial class GameCore
 
                 bool closed = false;
 
+                // the window can also be closed without Exit, the scroll loop would then draw the map area onto the next screen
+                closeWindowHandler = _ =>
+                {
+                    closed = true;
+                    UntrapMouse();
+                };
+
                 void Exit(Action? followAction = null)
                 {
                     var exitAction = finishAction == null ? followAction : () =>
@@ -1922,7 +1929,7 @@ partial class GameCore
                     {
                         AddTimedEvent(TimeSpan.FromMilliseconds(100), () =>
                         {
-                            if (InputEnable)
+                            if (!closed && InputEnable)
                             {
                                 if (CoreConfiguration.IsMobile)
                                 {

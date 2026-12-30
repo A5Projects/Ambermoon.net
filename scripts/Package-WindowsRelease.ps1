@@ -59,7 +59,7 @@ if ($Edition -eq 'immersive') {
 $branchDocs = @('Controls.md', 'Configuration.md', 'CustomMusic.md', 'CARRYWEIGHT.txt',
     'docs\action_buttons_0.png', 'docs\action_buttons_1.png', 'docs\amount_popup.png')
 if ($Edition -eq 'immersive') {
-    $branchDocs += @('ImmersiveEdition.md', 'ImmersiveUI.md', 'IMMERSIVE-BALANCE.txt', 'docs\immersive-edition-1.1.0.md',
+    $branchDocs += @('ImmersiveEdition.md', 'ImmersiveUI.md', 'IMMERSIVE-BALANCE.txt', 'docs\balance-comparison.md', 'docs\immersive-edition-1.1.0.md',
         'docs\outdoor-fog.md', 'docs\distant-floor-filter.md', 'docs\upstream-review-2026-11-15.md', 'docs\3d-movement-timing.md', 'docs\inventory-input-lock.md',
         'tools\CameraTimingProbe\README.md', 'tools\CameraTimingProbe\CameraTimingProbe.csproj',
         'tools\CameraTimingProbe\Program.cs')
@@ -153,7 +153,8 @@ first. See Documentation/ImmersiveEdition.md and Controls.md for complete contro
 The Original selection keeps original balance, including misses and weapon breaks.
 Advanced has twice normal carrying capacity and relaxed balance, including a clock about 30% slower while
 travelling or standing still. Original's clock and explicit waits are unchanged.
-See Documentation/IMMERSIVE-BALANCE.txt for the full rules.
+See Documentation/docs/balance-comparison.md for a side-by-side comparison
+and Documentation/IMMERSIVE-BALANCE.txt for the full rules.
 To reduce shimmer, enable Smooth 3D walls in Options on page 4. The floor has its own setting.
 Ctrl+S quicksaves during exploration and reuses the QuickSave F7 slot from earlier releases.
 Load it through the normal load menu. F7 opens or closes the quest log. Adjust
