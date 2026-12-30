@@ -368,6 +368,7 @@ partial class GameCore
 
         Ingame = true;
         CurrentSavegame = savegame;
+        UpdateObtainedItemOptions(savegame);
         GameTime = new SavegameTime(savegame) { PreventTiredness = PreventTiredness };
         lastSwimDamageHour = GameTime.Hour;
         lastSwimDamageMinute = GameTime.Minute;
@@ -449,6 +450,7 @@ partial class GameCore
                 AddPartyMember(i, partyMember);
             }
         }
+        FixBattlePositions();
         CurrentPartyMember = GetPartyMember(CurrentSavegame.ActivePartyMemberSlot);
 
         if (CurrentPartyMember == null)

@@ -1,6 +1,6 @@
 # Packaging fork releases
 
-The fork releases are portable, self-contained Windows x64 ZIPs. Fork versions are separate from upstream engine versions. `expanded-v1.0.1` uses Ambermoon.net 1.15.1 with focused inventory fixes. `immersive-v1.1.0` uses the same base with selected fixes backported from 1.15.2 and later upstream commits.
+The fork releases are portable, self-contained Windows x64 ZIPs. Fork versions are separate from upstream engine versions. `expanded-v1.0.2` uses Ambermoon.net 1.15.1 with stability and save compatibility fixes. `immersive-v1.2.2` uses the same base with selected fixes backported from 1.15.2 and later upstream commits.
 
 Use the `main` branch for Ambermoon Immersive Edition and `expanded` for Expanded. Commit the intended source and documentation before packaging so the binary and `START-HERE.txt` identify the correct source commit.
 
@@ -10,10 +10,10 @@ Install a .NET 9 SDK and Git, then run PowerShell from the chosen branch. The ou
 
 ```powershell
 # On main:
-./scripts/Package-WindowsRelease.ps1 -Edition immersive -Tag immersive-v1.1.0 -OutputDirectory ../release-immersive
+./scripts/Package-WindowsRelease.ps1 -Edition immersive -Tag immersive-v1.2.2 -OutputDirectory ../release-immersive
 
 # Or, on expanded:
-./scripts/Package-WindowsRelease.ps1 -Edition expanded -Tag expanded-v1.0.1 -OutputDirectory ../release-expanded
+./scripts/Package-WindowsRelease.ps1 -Edition expanded -Tag expanded-v1.0.2 -OutputDirectory ../release-expanded
 ```
 
 Use `-DotnetPath` for a private SDK and `-NoRestore` only when this checkout has already restored its Windows x64 dependencies. Normal packaging restores dependencies. The bundled `Ambermoon.net/versions.dat` and `diffs.dat` must be present; they supply the startup game-data choices and save migration patches.

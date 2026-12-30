@@ -14,12 +14,14 @@ Both branches retain the startup selector for **Original 1.22** and **Ambermoon 
 
 Edition | Windows 64-bit portable download | Release notes
 --- | --- | ---
-**Immersive Edition v1.1.0** — full exploration view, rendering improvements and relaxed Advanced balance | [ZIP](https://github.com/A5Projects/Ambermoon.net/releases/download/immersive-v1.1.0/Ambermoon-ImmersiveEdition-1.1.0-Windows-x64.zip) | [Details and checksums](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.1.0)
-**Expanded v1.0.1** — enlarged 3D view, standard balance and inventory fixes | [ZIP](https://github.com/A5Projects/Ambermoon.net/releases/download/expanded-v1.0.1/Ambermoon.net-Expanded-1.0.1-Windows-x64.zip) | [Details and checksums](https://github.com/A5Projects/Ambermoon.net/releases/tag/expanded-v1.0.1)
+**Immersive Edition v1.2.2** — full exploration view, rendering improvements and relaxed Advanced balance | [ZIP](https://github.com/A5Projects/Ambermoon.net/releases/download/immersive-v1.2.2/Ambermoon-ImmersiveEdition-1.2.2-Windows-x64.zip) | [Details and checksums](https://github.com/A5Projects/Ambermoon.net/releases/tag/immersive-v1.2.2)
+**Expanded v1.0.2** — enlarged 3D view, standard balance and stability fixes | [ZIP](https://github.com/A5Projects/Ambermoon.net/releases/download/expanded-v1.0.2/Ambermoon.net-Expanded-1.0.2-Windows-x64.zip) | [Details and checksums](https://github.com/A5Projects/Ambermoon.net/releases/tag/expanded-v1.0.2)
 
 Extract the whole ZIP into its own folder and run `Ambermoon.net.exe`. Both packages include the .NET runtime and Original/Advanced game data; no separate runtime or emulator installation is needed. The upstream automatic updater is omitted; install future fork releases into a fresh folder. Transfer saves using the same game-data edition and language; characters may be overloaded when moving from Immersive Edition to Expanded. See [save transfer](CARRYWEIGHT.txt).
 
 These fork releases are for Windows x64. The downloads and build badges in the upstream documentation below refer to **upstream builds**, which do not include this fork's changes. [Build and packaging instructions](RELEASING.md) are available for contributors.
+
+**Expanded v1.0.2** fixes party formation, NPC item handoffs, the item information popup, saved quest flags, automap cleanup and duplicated item weight. Standard balance is unchanged.
 
 ## Expanded interface
 

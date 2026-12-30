@@ -14,6 +14,24 @@ partial class GameCore
 {
     internal bool ConversationTextActive { get; private set; } = false;
 
+    // Earlier events may already have consumed or replaced the offered item.
+    void ConsumeConversationItem(ItemSlot offeredSlot, uint givenItemIndex)
+    {
+        if (givenItemIndex == 0) return;
+        var owner = CurrentPartyMember;
+        var slot = offeredSlot;
+        if (slot.ItemIndex != givenItemIndex || slot.Amount == 0)
+        {
+            bool Matches(ItemSlot candidate) => candidate.ItemIndex == givenItemIndex && candidate.Amount > 0;
+            owner = PartyMembers.OrderBy(p => p == CurrentPartyMember ? 0 : 1)
+                .FirstOrDefault(p => p.Inventory.Slots.Any(Matches));
+            if (owner == null) return;
+            slot = owner.Inventory.Slots.First(Matches);
+        }
+        slot.Remove(1);
+        InventoryItemRemoved(givenItemIndex, 1, owner);
+    }
+
     /// <summary>
     /// A conversation is started with a Conversation event but the
     /// displayed text depends on the following events. Mostly
@@ -188,6 +206,7 @@ partial class GameCore
                 EndSequence();
                 message?.Destroy();
                 message = null;
+                uint givenItemIndex = itemSlot.ItemIndex;
                 layout.GetItem(itemSlot)!.Dragged = true; // Keep it above UI
                 UntrapMouse();
                 layout.ButtonsDisabled = false;
@@ -241,9 +260,7 @@ partial class GameCore
                                         itemGrid.HideTooltip();
                                         layout.DestroyItem(itemSlot, TimeSpan.FromMilliseconds(50), true, () =>
                                         {
-                                            uint itemIndex = itemSlot.ItemIndex;
-                                            itemSlot.Remove(1);
-                                            InventoryItemRemoved(itemIndex, 1, CurrentPartyMember);
+                                            ConsumeConversationItem(itemSlot, givenItemIndex);
                                             //ShowCreatedItems();
                                             EndSequence();
                                             Abort();
